@@ -1,0 +1,81 @@
+/**
+ * Chapter packs: a prepared chapter loaded into a campaign that already exists.
+ *
+ * The promise is "only adds": the maps the DM already has are still there,
+ * a second load is refused rather than doubling everything, a player cannot
+ * load one, and a campaign in another system is not offered it.
+ *
+ * Run against a server on a throwaway DATA_DIR:
+ *   node scripts/check-chapter-pack.mjs http://localhost:3116
+ */
+import { io } from 'socket.io-client';
+const BASE = process.argv[2];
+let failures = 0;
+const ok = (c, l, d = '') => { console.log(`  ${c ? 'ok  ' : 'FAIL'} ${l}${d ? ` -- ${d}` : ''}`); if (!c) failures++; };
+async function api(path, body, token, method) {
+  const res = await fetch(`${BASE}${path}`, { method: method ?? (body ? 'POST' : 'GET'),
+    headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+}
+async function login(u, p) { let r = await api('/api/register', { username: u, password: p }); if (r.status !== 200) r = await api('/api/login', { username: u, password: p }); return r.data; }
+const connect = (t) => new Promise((res, rej) => { const s = io(BASE, { auth: { token: t } }); s.on('connect', () => res(s)); s.on('connect_error', rej); });
+function waitFor(sock, ev, ms = 8000, f = () => true) {
+  return new Promise((resolve, reject) => { const t = setTimeout(() => { sock.off(ev, h); reject(new Error(`timeout ${ev}`)); }, ms);
+    function h(p) { if (!f(p)) return; clearTimeout(t); sock.off(ev, h); resolve(p); } sock.on(ev, h); });
+}
+
+const dm = await login('packdm', 'test1234');
+const pl = await login('packplayer', 'test1234');
+const camp = (await api('/api/campaigns', { name: 'Pack Test', system: 'swade' }, dm.token)).data.campaign;
+await api('/api/campaigns/join', { inviteCode: camp.inviteCode }, pl.token);
+const other = (await api('/api/campaigns', { name: 'Pack Test 5e', system: 'dnd5e' }, dm.token)).data.campaign;
+
+const list = await api(`/api/campaigns/${camp.id}/chapter-packs`, null, dm.token);
+const pack = list.data.packs?.[0];
+ok(list.status === 200 && !!pack && pack.loaded === false, 'a SWADE campaign is offered the chapter, not yet loaded');
+if (other) {
+  const none = await api(`/api/campaigns/${other.id}/chapter-packs`, null, dm.token);
+  ok(none.status === 200 && none.data.packs.length === 0, 'a campaign in another system is offered nothing');
+}
+ok((await api(`/api/campaigns/${camp.id}/chapter-packs`, null, pl.token)).status === 403, 'a player cannot list packs');
+ok((await api(`/api/campaigns/${camp.id}/chapter-packs/${pack.id}`, null, pl.token, 'POST')).status === 403, 'a player cannot load one');
+
+// What the DM had before, by id.
+const s1 = await connect(dm.token);
+const st1 = waitFor(s1, 'campaignState');
+s1.emit('joinCampaign', { campaignId: camp.id });
+const before = await st1;
+const mapListed = waitFor(s1, 'mapList', 15000, (p) => p.maps.length > 1);
+
+const applied = await api(`/api/campaigns/${camp.id}/chapter-packs/${pack.id}`, null, dm.token, 'POST');
+const r = applied.data.report ?? {};
+ok(applied.status === 200, 'the DM loads it', applied.data.error ?? '');
+ok(r.maps === 10, '10 maps', String(r.maps));
+ok(r.handouts === 19, '19 handouts', String(r.handouts));
+ok(r.tables === 10, '10 rollable tables', String(r.tables));
+ok(r.compendiumItems === 18, '18 compendium props', String(r.compendiumItems));
+ok(r.counters === 1 && r.shops === 1, 'one Ego Meter, one market stall');
+ok(r.tokens === r.characters && r.tokens > 60, 'one sheet per token', `${r.tokens} tokens`);
+ok(r.chests === 11, '11 chests placed', String(r.chests));
+
+const pushed = await mapListed.catch(() => null);
+ok(!!pushed && pushed.maps.length === 11, 'the map list is pushed to the DM without a rejoin', String(pushed?.maps.length));
+ok(!!pushed && pushed.maps.some((m) => m.id === before.campaign.activeMapId), 'the map that was there is still there');
+s1.close();
+
+const again = await api(`/api/campaigns/${camp.id}/chapter-packs/${pack.id}`, null, dm.token, 'POST');
+ok(again.status === 409, 'a second load is refused', again.data.error ?? '');
+const relist = await api(`/api/campaigns/${camp.id}/chapter-packs`, null, dm.token);
+ok(relist.data.packs[0].loaded === true, 'and the pack now reads as loaded');
+
+// A fresh join sees the whole chapter.
+const s2 = await connect(dm.token);
+const st2 = waitFor(s2, 'campaignState');
+s2.emit('joinCampaign', { campaignId: camp.id });
+const after = await st2;
+ok(after.campaign.activeMapId === before.campaign.activeMapId, 'the active map did not move');
+s2.close();
+
+console.log(failures ? `\n${failures} failure(s)` : '\nchapter pack: all good');
+process.exit(failures ? 1 : 0);

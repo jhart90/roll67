@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DiceSpeed } from 'shared';
 import { authHeaders } from '../api';
 import { intents, useGameStore } from '../store/game';
@@ -269,6 +269,69 @@ const DICE_SPEEDS: Array<{ id: DiceSpeed; label: string; hint: string }> = [
  * before the second — and reacts where everyone can see. One number for the
  * table, and the DM's to choose.
  */
+
+/**
+ * Prepared chapters that fit this campaign's system. Loading one only adds
+ * maps, NPCs, handouts and tables; nothing already in the campaign moves.
+ * Two clicks, because twenty maps' worth of prep is tedious to delete by hand.
+ */
+function ChapterPacks({ campaignId }: { campaignId: string }) {
+  const [packs, setPacks] = useState<Array<{ id: string; name: string; summary: string; loaded: boolean }>>([]);
+  const [armed, setArmed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/campaigns/${campaignId}/chapter-packs`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : { packs: [] }))
+      .then((d) => { if (live) setPacks(d.packs ?? []); })
+      .catch(() => { /* no packs is a fine answer */ });
+    return () => { live = false; };
+  }, [campaignId]);
+
+  async function load(id: string) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/campaigns/${campaignId}/chapter-packs/${id}`, { method: 'POST', headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? 'The chapter could not be loaded.');
+      // Maps, sheets, tokens and chests all arrived outside the socket flow;
+      // a reload is the one way to be sure every list shows them.
+      window.location.reload();
+    } catch (err) {
+      useGameStore.getState().toast(err instanceof Error ? err.message : 'The chapter could not be loaded.');
+      setBusy(false);
+      setArmed(null);
+    }
+  }
+
+  if (packs.length === 0) return null;
+  return (
+    <>
+      {packs.map((p) => (
+        <div className="settings-row" key={p.id}>
+          <span className="settings-label">Chapter pack</span>
+          <span className="settings-value" title={p.summary}>
+            {p.name}{' — '}
+            {p.loaded ? (
+              <span>loaded</span>
+            ) : armed === p.id ? (
+              <>
+                <button className="link" disabled={busy} onClick={() => load(p.id)}>
+                  {busy ? 'loading…' : 'yes, add it to this campaign'}
+                </button>
+                {!busy && <button className="link" onClick={() => setArmed(null)}>not now</button>}
+              </>
+            ) : (
+              <button className="link" title={p.summary} onClick={() => setArmed(p.id)}>load</button>
+            )}
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
 function DmSection({ closed, onToggle }: { closed: Set<string>; onToggle: (t: string) => void }) {
   const campaign = useGameStore((s) => s.campaign);
   const speed = campaign?.diceSpeed ?? 'cinematic';
@@ -426,6 +489,8 @@ function DmSection({ closed, onToggle }: { closed: Set<string>; onToggle: (t: st
           </button>
         </span>
       </div>
+
+      {campaign && <ChapterPacks campaignId={campaign.id} />}
 
       {/* The volume is one bill for the whole server, so this reads across
           every campaign rather than just this one. Asked for, never polled:

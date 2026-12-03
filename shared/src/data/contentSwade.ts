@@ -114,6 +114,8 @@ const WEAPONS: W[] = [
   // as with any SWADE thrown weapon.
   ['Plasma-Javelin', 'Ranged', '3d6!', 'energy', 'ranged', ['range 30/60/120', 'AP 1', 'add Str die to damage', 'thrown', 'recalls to the thrower — the Recall takes a whole turn', 'min Str d6', 'era: 27th century — sidearm parity with the Glock (9mm) at Str d6, averaged over throw and recall'], 400, 3],
   ['Gladius', 'Melee', '1d6!', 'slashing', 'str', ['era: ancient Rome — blade parity with Short Sword & Bowie Knife']],
+  ['Pugio', 'Melee', '1d4!', 'piercing', 'str', ['era: ancient Rome — the legionary’s dagger; parity with Dagger', 'min Str d4'], 25, 1],
+  ['Pilum', 'Ranged', '1d6!', 'piercing', 'ranged', ['range 15/30/60', 'add Str die to damage', 'thrown', 'era: ancient Rome — javelin parity with Spear/Javelin', 'min Str d6'], 100, 3],
   ['Bowie Knife', 'Melee', '1d6!', 'slashing', 'str', ['era: old west — blade parity']],
   ['Carbon-Edge Knife', 'Melee', '1d6!', 'slashing', 'str', ['era: future — blade parity']],
   ['Khopesh', 'Melee', '1d8!', 'slashing', 'str', ['era: ancient Egypt — sword parity with Long Sword']],
@@ -302,6 +304,9 @@ const ARMOR: A[] = [
   ['Bronze Vambraces', 'Armor', 3, 0, 'Arms · Min Str d8. Halve cost and weight for half the pair.', 40, 5],
   ['Bronze Greaves', 'Armor', 3, 0, 'Legs · Min Str d8. Halve cost and weight for half the pair.', 50, 6],
   ['Bronze Helmet', 'Armor', 3, 0, 'Head · Min Str d8', 25, 6],
+  // ---- Imperial Rome ----
+  ['Lorica Segmentata', 'Armor', 3, 0, 'Banded iron; torso and shoulders · Min Str d8. Era: ancient Rome — parity with Chain Mail.', 300, 25],
+  ['Scutum', 'Shield', 2, 2, '+2 Parry · Cover −2 · Min Str d6. Era: ancient Rome — parity with Medium Shield.', 100, 10],
   // ---- Plate mail ----
   ['Plate Barding', 'Armor', 4, 0, 'Horse barding · Min Str d10', 1500, 50],
   ['Plate Corselet', 'Armor', 4, 0, 'Torso · Min Str d10', 500, 30],

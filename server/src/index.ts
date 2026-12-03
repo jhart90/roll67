@@ -11,6 +11,7 @@ import { authRouter, campaignRouter } from './routes/authRoutes.js';
 import { uploadRouter } from './routes/uploadRoutes.js';
 import { mapPreviewRouter } from './routes/mapPreviewRoutes.js';
 import { attachMapPackIo, mapPackRouter } from './routes/mapPackRoutes.js';
+import { attachChapterPackIo, chapterPackRouter } from './routes/chapterPackRoutes.js';
 import { backupRouter } from './routes/backupRoutes.js';
 import { thumbRouter } from './routes/thumbRoutes.js';
 import { startSnapshotSchedule } from './db/snapshots.js';
@@ -58,6 +59,7 @@ app.use('/api/campaigns', campaignRouter);
 app.use('/api', uploadRouter);
 app.use('/api', mapPreviewRouter);
 app.use('/api', mapPackRouter);
+app.use('/api', chapterPackRouter);
 app.use('/api', backupRouter);
 app.use('/api', thumbRouter);
 
@@ -79,6 +81,7 @@ if (fs.existsSync(clientDist)) {
 const httpServer = http.createServer(app);
 const io = new Server(httpServer);
 attachMapPackIo(io);
+attachChapterPackIo(io);
 
 io.use(socketAuth);
 

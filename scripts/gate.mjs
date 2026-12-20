@@ -118,6 +118,7 @@ async function main() {
     ['turn control + handoff', 'check-turn-control.mjs'],
     ['benny reroll by card', 'check-benny-reroll.mjs'],
     ['sweep + combat edges + shop tax', 'check-edges.mjs'],
+    ['roman gadgets', 'check-gadgets.mjs'],
     ['resist cards + banner', 'check-resist-cards.mjs'],
     ['shared vision', 'check-shared-vision.mjs'],
     ['the quiet year', 'check-quiet-year.mjs'],

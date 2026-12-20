@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { type StorageReportPayload, type UpdateMapObjectPayload,
   C2S, S2C, aoeCentredOnSelf, castableLevels, combatActions, sweepBlocked, sweepCaught, systemFor,
   type AoeBurstPayload, type AoePreviewShownPayload, type AoeShape, type CampaignInfo, type CampaignStatePayload, type Character, type ChatMessage,
-  type CombatAction, type CustomItem, type CustomNpcView, type DieRoll, type DirectoryPayload, type HpFloatPayload, type ImpactKind,
+  type CombatAction, type GadgetUsePayload, type CustomItem, type CustomNpcView, type DieRoll, type DirectoryPayload, type HpFloatPayload, type ImpactKind,
   type Door, type DoorType, type Drawing, type DrawingLayerName, type GameSystem, type GridConfig, type Handout, type Hex,
   type InitCardDrawnPayload, type InitiativeState, type Light, type LootItem, type Macro, type MapEditedPayload, type MapMeta, type MapObject,
   type AssetFolder, type AssetInfo, type AudioState, type AudioTrack,
@@ -2289,6 +2289,7 @@ export const intents = {
     socket.emit(C2S.HOLO_PROJECT, { characterId, mapId, x, y });
     useGameStore.setState({ holoPlacing: null });
   },
+  gadgetUse: (p: GadgetUsePayload) => { jumpToChat(); socket.emit(C2S.GADGET_USE, p); },
   holoStop: (characterId: string) => socket.emit(C2S.HOLO_STOP, { characterId }),
   storageGet: () => socket.emit(C2S.STORAGE_GET, {}),
   storageSweep: () => socket.emit(C2S.STORAGE_SWEEP, {}),

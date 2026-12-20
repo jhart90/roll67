@@ -954,6 +954,8 @@ const gearTab: SheetTab = {
         { id: 'bonusSkill', label: 'Boosts trait', type: 'text', width: 'sixth', suggestions: [...SKILLS_SWADE, 'Strength', 'Agility', 'Smarts', 'Spirit', 'Vigor'] },
         { id: 'bonusAmt', label: '+', type: 'number', width: 'sixth', default: 0 },
         { id: 'caliber', label: 'Caliber', type: 'text', width: 'sixth' },
+        // Counted up, so 0 is a fresh gadget: set it back to 0 to recharge one.
+        { id: 'usesSpent', label: 'Uses spent', type: 'number', width: 'sixth', default: 0 },
         { id: 'notes', label: 'Notes', type: 'text', width: 'third' },
       ],
     },

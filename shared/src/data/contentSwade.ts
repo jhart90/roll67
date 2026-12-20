@@ -628,6 +628,13 @@ const GEAR: G[] = [
   ['Chronometric Scanner', 'Reads temporal signatures and futuretech emissions at close range; +2 to Notice rolls made to spot either (add it by hand)', 3000, 1],
   ['Sensor Incense', 'The smoke leaves microscopic sensors behind; whoever holds the paired receiver sees anywhere it was burned', 800, 1],
   ['Translation Implant', 'Speaks and reads any language spoken to the wearer, flawlessly and without a tell', 5000, 0],
+  // ---- Rome, 39 AD (Bureau field gadgets; see systems/gadgets.ts) ----
+  ['Imperial Signet Emulator', 'Looks like a gold ring. Scans an official seal, then stamps perfect copies of it. Three stamps.', 250, 0],
+  ['Vox Populi', 'Looks like a bronze theatrical mask. Projects a convincing crowd reaction or a distant voice, twice per mission.', 200, 1],
+  ['Equine Rapport Interface', 'Looks like a decorative bridle. Trades basic emotions and intentions between horse and wearer. Incitatus remains stubborn.', 150, 2],
+  ['Neptune’s Knot', 'Looks like a coil of hemp rope. Temporarily holds two objects together with extraordinary strength; made for work aboard ship.', 100, 2],
+  ['Augur’s Lens', 'Looks like polished crystal. Reveals concealed electronics and anomalous technology within 6″. Three scans.', 100, 0],
+  ['The Emergency Olive', 'Looks like an ordinary green olive. Bursts into mist 2″ around you for three rounds: −4 to shoot into, out of or through it. Single use.', 100, 0],
   ['Forged Priestly Seals', 'Opens doors and explains your presence anywhere in a temple or necropolis complex, until someone checks', 300, 0],
 ];
 

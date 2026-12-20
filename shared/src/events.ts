@@ -114,6 +114,7 @@ export const C2S = {
   ADJUST_PACE: 'adjustPace',
   HOLO_PROJECT: 'holoProject',
   HOLO_STOP: 'holoStop',
+  GADGET_USE: 'gadgetUse',
   SET_ROLL_LOCK: 'setRollLock',
   SET_PLAYER_LOCK: 'setPlayerLock',
   SET_PLAYER_COLOR: 'setPlayerColor',
@@ -1383,6 +1384,9 @@ export interface StorageReportPayload {
 export interface HoloProjectPayload { characterId: string; mapId: string; x: number; y: number }
 /** Shut one down. Also an action, per the device. */
 export interface HoloStopPayload { characterId: string }
+/** Work a gadget from the inventory (see systems/gadgets). `index` is its row,
+ *  `name` the row's name as the player saw it, in case the list has moved. */
+export interface GadgetUsePayload { characterId: string; index: number; name: string; verb?: 'use' | 'scan'; text?: string }
 export interface SetMoveLockPayload { locked: boolean }
 export interface SetRollLockPayload { locked: boolean }
 /** One player's own lock. `which` names which of the two is being aimed. */

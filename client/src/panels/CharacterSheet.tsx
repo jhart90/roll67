@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Character, CombatAction, GameSystem, SheetData, TokenView } from 'shared';
 import {
-  AMMO_BY_ROF, applyArcaneBackground, canEditCharacter, castableLevels, combatActions, conditionsOf, num, playerColorFor, rangeFigure, rows, spellSlots, str, sweepBlocked, sweepCaught, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
-  type DerivedSection, type FieldDef, type ListSection, type Rollable, type SectionDef, type SheetCard,
+  AMMO_BY_ROF, applyArcaneBackground, canEditCharacter, castableLevels, combatActions, conditionsOf, gadgetBlocked, gadgetFor, gadgetUsesLeft, num, playerColorFor, rangeFigure, rows, spellSlots, str, sweepBlocked, sweepCaught, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
+  type DerivedSection, type FieldDef, type GadgetSpec, type ListSection, type Rollable, type SectionDef, type SheetCard,
 } from 'shared';
 import { COVER_LABEL, COVER_OPTIONS, COVER_PENALTY, type CoverGrade } from 'shared';
 import { intents, useGameStore, CALLED_SHOT_PENDING } from '../store/game';
@@ -924,6 +924,57 @@ function Section({
 }
 
 /**
+ * A gadget's own controls: its text box when it wants a line, its button, and
+ * — for the DM — the recharge that "twice per mission" needs between missions.
+ */
+function GadgetRow({ character, row, index, spec, canRoll }: {
+  character: Character; row: SheetData; index: number; spec: GadgetSpec; canRoll: boolean;
+}) {
+  const [text, setText] = useState('');
+  const isDm = useGameStore((s) => s.isDm());
+  const left = gadgetUsesLeft(spec, row);
+  const blocked = gadgetBlocked(spec, row);
+  const scanned = str(row, 'scanned', '');
+  const go = (verb: 'use' | 'scan') => {
+    intents.gadgetUse({ characterId: character.id, index, name: str(row, 'name', ''), verb, text });
+    setText('');
+  };
+  return (
+    <div>
+      {spec.asks && (
+        <input
+          value={text} maxLength={200} disabled={!canRoll}
+          placeholder={spec.id === 'signet' && !scanned ? 'Whose seal are you scanning?' : spec.asks}
+          onChange={(e) => setText(e.target.value)} style={{ marginBottom: 4 }}
+        />
+      )}
+      <div className="roll-row">
+        {spec.id === 'signet' && (
+          <button className="roll-btn" disabled={!canRoll || !text.trim()} title="Name a seal, then scan it. Replaces the last one scanned. Costs an action." onClick={() => go('scan')}>
+            <span>🔍 Scan a seal</span>
+            <span className="roll-btn-expr">{scanned || 'none yet'}</span>
+          </button>
+        )}
+        <button className="roll-btn" disabled={!canRoll || blocked !== null} title={blocked ?? `${spec.tip} Costs an action.`} onClick={() => go('use')}>
+          <span>{spec.icon} {spec.name}: {spec.action}</span>
+          <span className="roll-btn-expr">{left === null ? 'action' : `${left} left`}</span>
+        </button>
+        {isDm && num(row, 'usesSpent', 0) > 0 && (
+          <button
+            className="roll-pin" title="Recharge: back to full uses"
+            onClick={() => intents.updateCharacter(character.id, {
+              inventory: rows(character.sheet, 'inventory').map((r, i) => (i === index ? { ...r, usesSpent: 0 } : r)),
+            })}
+          >
+            ↺
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * The Sweep Edge. Greyed out, saying why, unless two or more targets are
  * within the weapon's Reach and it has not been used this turn. It hits
  * friends too, so the first click names everyone it would catch and the
@@ -988,6 +1039,13 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
   const actions = useMemo(() => combatActions(character), [character]);
   // Gear that is its own pair of actions rather than an attack. Matched by
   // name, which is what the compendium entry puts in the inventory row.
+  const gadgets = useMemo(
+    () => (character.system !== 'swade' ? [] : rows(character.sheet, 'inventory').flatMap((row, index) => {
+      const spec = gadgetFor(row);
+      return spec ? [{ row, index, spec }] : [];
+    })),
+    [character.system, character.sheet],
+  );
   const holoProjector = useMemo(
     () => rows(character.sheet, 'inventory').some((it) => /holo-?projector/i.test(str(it, 'name', ''))),
     [character.sheet],
@@ -1237,6 +1295,14 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
             </div>
           )}
           {!myToken && <span className="dim action-hint">Place this token on the map to use actions.</span>}
+        </div>
+      )}
+      {gadgets.length > 0 && (
+        <div className="roll-group">
+          <h5>Gadgets</h5>
+          {gadgets.map((g) => (
+            <GadgetRow key={`${g.index}:${g.spec.id}`} character={character} row={g.row} index={g.index} spec={g.spec} canRoll={canRoll} />
+          ))}
         </div>
       )}
       {holoProjector && (

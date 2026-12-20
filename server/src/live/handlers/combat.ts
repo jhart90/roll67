@@ -870,14 +870,14 @@ export function broadcastMapZones(io: Server, campaignId: string, mapId: string)
  * table needs to know the −4 has gone as much as it needed to know it
  * arrived.
  */
-function ageMapZones(io: Server, campaignId: string): void {
+function ageMapZones(io: Server, campaignId: string, rounds = 1): void {
   for (const meta of maps.forCampaign(campaignId)) {
     const map = maps.byId(meta.id);
     if (!map) continue;
     const zones: MapZone[] = map.zones ?? [];
     if (zones.length === 0) continue;
     const left = zones
-      .map((z) => ({ ...z, roundsLeft: z.roundsLeft - 1 }))
+      .map((z) => ({ ...z, roundsLeft: z.roundsLeft - rounds }))
       .filter((z) => z.roundsLeft > 0);
     const gone = zones.filter((z) => !left.some((l) => l.id === z.id));
     maps.setZones(map.id, left);
@@ -1174,6 +1174,9 @@ function applyTimePassage(io: Server, campaignId: string, seconds: number, clock
   const notes: string[] = [];
   const hours = Math.floor(seconds / 3600);
   const rounds = Math.floor(seconds / SECONDS_PER_ROUND);
+  // Smoke thins with the clock too, or a three-round mist outside a fight
+  // would hang there until the next one.
+  if (rounds > 0) ageMapZones(io, campaignId, rounds);
   const swadeChars = characters.forCampaign(campaignId).filter((c) => c.system === 'swade');
 
   for (const ch of swadeChars) {

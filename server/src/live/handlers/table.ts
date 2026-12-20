@@ -1,19 +1,20 @@
 import type { Server, Socket } from 'socket.io';
 import { MAX_HANDOUT_IMAGES,
-  C2S, S2C, hexToPixel, rows, str,
-  type Character, type HoloProjectPayload, type HoloStopPayload,
+  C2S, S2C, LENS_RANGE, OLIVE_RADIUS, OLIVE_ROUNDS, conditionsOf, gadgetBlocked, gadgetFor, hexDistance, hexToPixel, rows, spendGadget, str, techHints,
+  type Character, type GadgetUsePayload, type HoloProjectPayload, type HoloStopPayload, type SheetData, type Token,
   type AoePreviewPayload, type ClearDrawingsPayload, type CreateHandoutPayload, type CreateTablePayload,
   type DeleteHandoutPayload, type DeleteTablePayload, type DrawPayload,
   type EraseDrawingPayload, type MeasurePayload, type PingPayload, type RollTablePayload,
   type ShareHandoutPayload, type TargetPreviewPayload, type UpdateHandoutPayload, type UpdateTablePayload,
 } from 'shared';
-import { assets, campaigns, characters, chat, drawings, handouts, maps, rollableTables, tokens } from '../../db/repos.js';
+import { assets, campaigns, characters, chat, drawings, handouts, mapObjects, maps, rollableTables, tokens } from '../../db/repos.js';
 import { campaignRoom, campaignSockets, dmRoom, emitError, safe, sdata, viewerFor } from '../hub.js';
 import { socketsSeeingToken } from '../visionService.js';
 import { rollGate } from '../locks.js';
-import { spendAction } from './combat.js';
+import { newId } from '../../db/db.js';
+import { broadcastMapZones, spendAction } from './combat.js';
 import { emitMoveBudget } from './tokens.js';
-import { postStatusLine } from '../hp.js';
+import { persistSheet, postStatusLine } from '../hp.js';
 
 function requireCampaign(socket: Socket) {
   const d = sdata(socket);
@@ -191,6 +192,93 @@ export function registerTableHandlers(io: Server, socket: Socket): void {
     spendActionVisibly(io, d.campaignId, ch);
     postStatusLine(io, d.campaignId, `${ch.name} kills the projection.`);
   }, 'HOLO_STOP'));
+
+  /**
+   * Work a gadget (systems/gadgets). Every one of them costs an action and
+   * tells the table; what varies is what it leaves behind.
+   */
+  socket.on(C2S.GADGET_USE, safe(socket, ({ characterId, index, name, verb = 'use', text }: GadgetUsePayload) => {
+    const d = requireCampaign(socket);
+    const ch = characters.byId(characterId);
+    if (!ch || ch.campaignId !== d.campaignId) return;
+    if (d.role !== 'dm' && ch.ownerUserId !== d.userId) {
+      emitError(socket, 'That is not your character.');
+      return;
+    }
+    const inv = rows(ch.sheet, 'inventory');
+    const row = inv[index];
+    const spec = gadgetFor(row);
+    if (!row || !spec || str(row, 'name', '') !== name) {
+      emitError(socket, 'That gadget is not in that slot any more.');
+      return;
+    }
+    const blocked = gadgetBlocked(spec, row, verb);
+    if (blocked) { emitError(socket, blocked); return; }
+    const stop = ['incapacitated', 'stunned', 'shaken'].find((c) => conditionsOf(ch.sheet).includes(c));
+    if (stop) { emitError(socket, `${ch.name} is ${stop} and can't work a gadget.`); return; }
+    const said = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (verb === 'scan' && !said) { emitError(socket, 'Name the seal you are scanning.'); return; }
+    let tok: Token | undefined;
+    if (spec.needsToken) {
+      // The map the table is looking at first: a character can have a token
+      // left standing on a map they walked off last week.
+      const all = tokens.forCharacter(ch.id);
+      const active = campaigns.byId(d.campaignId)?.activeMapId;
+      tok = all.find((t) => t.mapId === active) ?? all[0];
+      if (!tok) { emitError(socket, `Place ${ch.name} on a map first.`); return; }
+    }
+
+    const next: SheetData = verb === 'scan' ? { ...row, scanned: said } : spendGadget(spec, row);
+    persistSheet(io, d.campaignId, ch, { inventory: inv.map((r, i) => (i === index ? next : r)) });
+    spendActionVisibly(io, d.campaignId, ch);
+    const tell = (line: string) => postStatusLine(io, d.campaignId, `${spec.icon} ${line}`);
+
+    if (verb === 'scan') { tell(`${ch.name} scans a seal with the Signet Emulator: ${said}.`); return; }
+    switch (spec.id) {
+      case 'signet': tell(`${ch.name} stamps a perfect copy of the seal (${str(row, 'scanned', '')})${said ? ` on ${said}` : ''}.`); break;
+      case 'vox': tell(`Vox Populi — ${said ? `“${said}”` : 'a crowd roars somewhere out of sight'} (${ch.name}'s doing)`); break;
+      case 'rapport': tell(`${ch.name} communes with the horse${said ? `: ${said}` : ''}. The DM says what comes back.`); break;
+      case 'knot': tell(`${ch.name} ties Neptune’s Knot${said ? ` — ${said}` : ''}. Nothing short of extraordinary strength parts them while it holds.`); break;
+      case 'olive': {
+        const map = tok ? maps.byId(tok.mapId) : undefined;
+        if (!tok || !map) break;
+        maps.setZones(map.id, [...(map.zones ?? []), {
+          id: newId(), kind: 'smoke' as const, label: 'Olive mist', hex: { q: tok.q, r: tok.r },
+          radius: OLIVE_RADIUS, penalty: -4, roundsLeft: OLIVE_ROUNDS,
+        }]);
+        broadcastMapZones(io, d.campaignId, map.id);
+        tell(`${ch.name}'s olive bursts — mist hides everything within ${OLIVE_RADIUS}″ for ${OLIVE_ROUNDS} rounds. Shooting into or through it is −4.`);
+        break;
+      }
+      case 'lens': {
+        if (!tok) break;
+        tell(`${ch.name} sweeps the Augur’s Lens around, ${LENS_RANGE}″ in every direction. The DM says what glows.`);
+        // What is actually there goes to the DM alone: the list names hidden
+        // tokens, and even "nothing found" is theirs to say.
+        const at = { q: tok.q, r: tok.r };
+        const near = (q: number, r: number) => hexDistance(at, { q, r }) <= LENS_RANGE;
+        const lines: string[] = [];
+        for (const t of tokens.forMap(tok.mapId)) {
+          if (t.id === tok.id || !near(t.q, t.r)) continue;
+          const sheet = t.characterId ? characters.byId(t.characterId)?.sheet : undefined;
+          const hints = sheet ? ['inventory', 'attacks', 'armor', 'racialTraits', 'features'].flatMap((k) => techHints(sheet[k])) : [];
+          lines.push(`${t.name}${t.layer === 'gm' ? ' (hidden)' : ''}${hints.length ? ` — carries ${hints.join(', ')}` : ''}`);
+        }
+        for (const o of mapObjects.forCampaign(d.campaignId)) {
+          if (o.mapId !== tok.mapId || !near(o.q, o.r)) continue;
+          const hints = techHints([{ name: o.name, notes: o.description }, ...(o.items ?? [])]);
+          lines.push(`${o.name}${hints.length ? ` — ${hints.join(', ')}` : ''}`);
+        }
+        const dmIds = campaigns.members(d.campaignId).filter((m) => m.role === 'dm');
+        const msg = chat.add(d.campaignId, {
+          userId: null, fromName: 'System', kind: 'whisper', roll: null, recipients: dmIds.map((m) => m.username),
+          text: `🔮 Within ${LENS_RANGE}″ of ${ch.name}: ${lines.length ? lines.join('; ') : 'nothing on the map'}. Only names that sound like technology are called out — the rest is yours to judge.`,
+        });
+        io.to(dmRoom(d.campaignId)).emit(S2C.CHAT, { msg });
+        break;
+      }
+    }
+  }, 'GADGET_USE'));
 
   socket.on(C2S.ERASE_DRAWING, safe(socket, ({ drawingId }: EraseDrawingPayload) => {
     const d = requireCampaign(socket);

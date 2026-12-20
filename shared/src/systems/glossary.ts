@@ -263,6 +263,7 @@ const SWADE_SHEET: Record<string, string> = {
   'Toughness vs ranged': 'Your effective Toughness against ranged attacks, including any shield bonus.',
   'Ammo left': 'Shots remaining. Firing spends one; at zero the weapon can’t fire until reloaded.',
   RoF: 'Rate of Fire. RoF 2+ weapons fire bursts: −2 Recoil on the attack, an extra round of damage on a raise, and ammo drains by the RoF table (2→5, 3→10, 4→20, 5→40, 6→50 rounds per attack).',
+  'Uses spent': 'How many times a limited-use gadget has been worked. Counts up; set it back to 0 to recharge it.',
   Caliber: 'The ammunition type this weapon chambers (or this ammo feeds): arrows, bolts, bullets small/medium/large, laser batteries, shot, shells, slugs, stones. Match the gun to its rounds.',
   Mag: 'Magazine capacity — what a Reload refills Ammo left to. Reloading is an action (it counts toward the Multi-Action penalty). Leave it at 0 for a weapon that needs no ammunition at all — a claw, a bite, a built-in beam — and it never runs dry.',
   'Running die': 'The die added to your Pace when you run — d6 for most characters. Running is a free action.',

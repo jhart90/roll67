@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { Character, CombatAction, GameSystem, SheetData, TokenView } from 'shared';
 import {
-  AMMO_BY_ROF, applyArcaneBackground, canEditCharacter, castableLevels, combatActions, conditionsOf, gadgetBlocked, gadgetFor, gadgetUsesLeft, num, playerColorFor, rangeFigure, rows, spellSlots, str, sweepBlocked, sweepCaught, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
+  AMMO_BY_ROF, applyArcaneBackground, attackHalves, canEditCharacter, castableLevels, combatActions, conditionsOf, gadgetBlocked, gadgetFor, gadgetUsesLeft, num, playerColorFor, rangeFigure, rows, spellSlots, str, sweepBlocked, sweepCaught, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
   type DerivedSection, type FieldDef, type GadgetSpec, type ListSection, type Rollable, type SectionDef, type SheetCard,
 } from 'shared';
 import { COVER_LABEL, COVER_OPTIONS, COVER_PENALTY, type CoverGrade } from 'shared';
@@ -1104,12 +1104,17 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
 
   const groups = useMemo(() => {
     const out = new Map<string, Rollable[]>();
+    // An attack's two halves live under its own action above. What is left of
+    // the Attacks group is whatever has no action to sit beneath: Sneak
+    // Attack, Divine Smite, and in SWADE nothing at all.
+    const placed = new Set(actions.flatMap((a) => { const h = attackHalves(a, rollables); return [h.hit?.id, h.damage?.id]; }));
     for (const r of rollables) {
+      if (r.group === 'Attacks' && (placed.has(r.id) || (character.system === 'swade' && /^(attack|melee|damage)_\d+$/.test(r.id)))) continue;
       if (!out.has(r.group)) out.set(r.group, []);
       out.get(r.group)!.push(r);
     }
     return out;
-  }, [rollables]);
+  }, [rollables, actions, character.system]);
 
   return (
     <div className="rolls-column">
@@ -1183,8 +1188,20 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
             // weapon that vanishes reads as broken while a greyed one names
             // its own fix.
             const stowed = a.stowed === true;
+            const halves = attackHalves(a, rollables);
+            const half = (r: Rollable, word: string) => (
+              <button
+                className="roll-half"
+                disabled={!canRoll || stowed}
+                title={stowed ? `${a.label} isn't in hand — tick Wielded on its card to use it` : `${r.label}: ${r.expr} — just this roll, against nobody in particular`}
+                onClick={() => intents.sheetRoll(character.id, r.id, r.d20 ? wireAdv(adv) : null)}
+              >
+                {word} Only
+              </button>
+            );
             return (
-            <div key={a.id} className="roll-row">
+            <Fragment key={a.id}>
+            <div className="roll-row">
               <button
                 className={`roll-btn action-btn ${a.effect}${stowed ? ' action-stowed' : ''}`}
                 disabled={!canRoll || !myToken || dry || stowed}
@@ -1240,6 +1257,13 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
                 </button>
               )}
             </div>
+            {(halves.hit || halves.damage) && (
+              <div className="roll-halves">
+                {halves.hit && half(halves.hit, character.system === 'swade' ? a.skillName ?? 'Attack' : 'Attack')}
+                {halves.damage && half(halves.damage, 'Damage')}
+              </div>
+            )}
+            </Fragment>
             );
           })}
           {character.system === 'swade' && actions.some((a) => a.ranged) && (() => {

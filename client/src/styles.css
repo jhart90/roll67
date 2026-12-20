@@ -1666,6 +1666,15 @@ button.link:hover { text-decoration: underline; }
 .roll-row { display: flex; gap: 3px; margin-bottom: 3px; }
 .roll-row .roll-btn { flex: 1; margin-bottom: 0; }
 .roll-pin { padding: 0 6px; font-size: 12px; flex: 0 0 auto; }
+/* An attack's two halves, tucked under the button that rolls both: half its
+   height, and indented past its colour bar so they read as belonging to it. */
+.roll-halves { display: flex; gap: 3px; margin: -1px 0 6px 3px; }
+.roll-half {
+  flex: 1; min-width: 0; padding: 1px 4px; font-size: 10px; line-height: 14px;
+  color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.roll-half:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.roll-half:disabled { opacity: 0.4; }
 
 /* ---------- player toolbar ---------- */
 

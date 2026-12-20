@@ -1215,6 +1215,13 @@ export const swade: SystemSchema = {
         out.push({ id: `damage_${i}`, label: `${name} (damage)`, expr: dmg, group: 'Attacks', d20: false });
       }
     });
+    // Everyone has fists: Fighting to hit, and the bare Strength die for
+    // damage (no Wild Die: damage never gets one). A sheet that already lists
+    // its own (Brawler's bigger die, Martial Artist) keeps that row instead.
+    if (!rows(sheet, 'attacks').some((a) => /\b(unarmed|punch|fists?|brawl)/i.test(str(a, 'name', '')))) {
+      out.push({ id: 'unarmed_attack', label: 'Unarmed (Fighting)', expr: traitExpr(sheet, skillDie(sheet, 'Fighting')), group: 'Attacks', d20: false });
+      out.push({ id: 'unarmed_damage', label: 'Unarmed (damage)', expr: `1d${dieSides(str(sheet, 'strength', 'd6')) || 6}!`, group: 'Attacks', d20: false });
+    }
     // Powers: the activation roll is the arcane skill's trait roll; the
     // effect roll is whatever the power's Amount column holds.
     const arcaneSkill = str(sheet, 'arcaneSkill', '');

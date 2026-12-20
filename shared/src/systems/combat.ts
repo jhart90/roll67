@@ -1,9 +1,9 @@
 import type { AoeShape, Character, SheetData } from '../types.js';
 import { dnd5e } from './dnd5e.js';
 import { hasDiscipline, swn } from './swn.js';
-import { dieSides, gearTraitBonus, skillDie, swade, swadeAlsoMelee, swadeArcaneExpr, swadeStowed, traitExpr } from './swade.js';
+import { gearTraitBonus, skillDie, swade, swadeAlsoMelee, swadeArcaneExpr, swadeStowed, traitExpr } from './swade.js';
 import { sweepPenalty } from './swadeEdges.js';
-import { num, rows, str, usableAmount, type CombatAction } from './types.js';
+import { num, rows, str, usableAmount, type CombatAction, type Rollable } from './types.js';
 
 import { quietyear } from './quietyear.js';
 const SYSTEMS = { dnd5e, swn, swade, quietyear };
@@ -37,6 +37,20 @@ export const AMMO_BY_ROF = [1, 1, 5, 10, 20, 40, 50];
 export function aoeCentredOnSelf(action: Pick<CombatAction, 'aoe' | 'rangeFt'>): boolean {
   const shape = action.aoe?.shape;
   return !!shape && (shape === 'sphere' || shape === 'cylinder') && action.rangeFt <= 0;
+}
+
+/**
+ * The two halves of an attack, for rolling one without the other: the to-hit
+ * on its own, the damage on its own. Null halves have nothing to roll (a
+ * smoke grenade does no damage); an action with neither — a maneuver, a
+ * Sweep, a potion — has no halves at all.
+ */
+export function attackHalves(action: CombatAction, rollables: Rollable[]): { hit: Rollable | null; damage: Rollable | null } {
+  const m = /^(attack|melee):(\d+)$/.exec(action.id);
+  const find = (id: string) => rollables.find((r) => r.id === id) ?? null;
+  const hit = m ? find(`${m[1]}_${m[2]}`) : action.id === 'unarmed' ? find('unarmed_attack') : null;
+  const damage = m ? find(`damage_${m[2]}`) : action.id === 'unarmed' ? find('unarmed_damage') : null;
+  return { hit, damage: damage && usableAmount(damage.expr) ? damage : null };
 }
 
 export function combatActions(character: Character): CombatAction[] {
@@ -336,17 +350,17 @@ export function combatActions(character: Character): CombatAction[] {
     // always offered — Fighting to hit (with the Wild Die), and the bare
     // Strength die for damage (no Wild Die: damage never gets one). Rolling
     // a Strength TRAIT test for the damage, as the table had to before this,
-    // throws a Wild Die that isn't owed. A sheet that already lists its own
-    // fists (Brawler's bigger die, Martial Artist) keeps that row instead.
-    const hasOwnFists = rows(sheet, 'attacks').some((a) => /\b(unarmed|punch|fists?|brawl)/i.test(str(a, 'name', '')));
-    if (!hasOwnFists) {
-      const strSides = dieSides(str(sheet, 'strength', 'd6')) || 6;
+    // throws a Wild Die that isn't owed. The rolls themselves — and whether the
+    // sheet has fists of its own — are the schema's (see swade.rollables).
+    const fists = rollables.find((r) => r.id === 'unarmed_attack');
+    const fistDamage = rollables.find((r) => r.id === 'unarmed_damage');
+    if (fists && fistDamage) {
       out.push({
         id: 'unarmed',
         label: 'Unarmed',
         effect: 'damage',
-        attackExpr: traitExpr(sheet, skillDie(sheet, 'Fighting')),
-        amountExpr: `1d${strSides}!`,
+        attackExpr: fists.expr,
+        amountExpr: fistDamage.expr,
         rangeFt: TOUCH_FT,
         damageType: 'bludgeoning',
         ranged: false,

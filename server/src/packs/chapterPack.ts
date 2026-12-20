@@ -1,11 +1,16 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { imageSize } from 'image-size';
 import {
-  contentSlug, npcById, systemFor, vehicleSeats,
-  type GameSystem, type GridConfig, type LootItem, type SheetData, type ShopItem,
+  contentSlug, npcById, pixelToHex, systemFor, vehicleSeats,
+  type DoorType, type GameSystem, type GridConfig, type LootItem, type SheetData, type ShopItem, type WallType,
 } from 'shared';
-import { db } from '../db/db.js';
+import { db, newId } from '../db/db.js';
+import { hashBytes, storeAsset } from '../storage.js';
 import {
-  DEFAULT_GRID, characters, counters, customItems, dmNotes, handouts, lootNotes, mapObjects, maps,
+  DEFAULT_GRID, DEFAULT_SCENE_GRID, assets, characters, counters, customItems, dmNotes, handouts, lootNotes, mapObjects, maps,
   rollableTables, shops, tokens, worldFolders,
 } from '../db/repos.js';
 
@@ -19,13 +24,21 @@ import {
  * whole build runs in one transaction, so a failure half way leaves the
  * campaign exactly as it was rather than with half a chapter in it.
  *
- * Maps arrive BLANK: no background image, no walls. The art is the DM's to
- * drop in afterwards, which is also why positions here are a tidy first
- * arrangement rather than anything measured against a picture.
+ * A map may arrive BLANK — no background, no walls, the art the DM's to drop
+ * in afterwards, its positions just a tidy first arrangement — or FINISHED,
+ * with its art in packs/art and walls, doors, lights and tokens measured in
+ * that picture's own pixels.
  */
 
-/** Offset coordinates — column and row as they look on screen. */
-export interface At { col: number; row: number }
+/** Where something stands: column and row as they look on screen, or a pixel
+ *  on the map's art, which lands on whichever hex is under it. */
+export type At = { col: number; row: number } | { x: number; y: number };
+
+/** A pixel on the map's art. */
+type Px = [number, number];
+export interface PackWall { points: Px[]; type?: WallType; /** One-way: which side is blind. */ flip?: boolean }
+export interface PackDoor { a: Px; b: Px; open?: boolean; type?: DoorType; locked?: boolean; keyName?: string }
+export interface PackLight { at: Px; bright: number; dim: number; color?: string; name?: string }
 
 export interface PackItem {
   name: string;
@@ -55,6 +68,10 @@ export interface PackToken {
   /** A key other parts of the pack can point at (a shop's keeper). */
   key?: string;
   mountable?: boolean;
+  /** Use the DM's own character of this name if the campaign has one — their
+   *  art, their sheet — and just stand another token of them here. The sheet
+   *  stays filed wherever the DM keeps it. */
+  reuse?: boolean;
 }
 
 export interface PackChest {
@@ -103,6 +120,11 @@ export interface PackMap {
   scene: boolean;
   /** Battle maps only: size in hexes. Scenes keep the scene default. */
   grid?: { cols: number; rows: number; hexSize: number };
+  /** Filename in packs/art. */
+  art?: string;
+  walls?: PackWall[];
+  doors?: PackDoor[];
+  lights?: PackLight[];
   spawn?: At;
   folders?: Array<{ key: string; name: string }>;
   tokens?: PackToken[];
@@ -146,8 +168,28 @@ function slug(system: string, name: string): string {
   return `${system}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
 
-/** Odd-r offset → axial, the same convention `centerHex` uses. */
-function hexAt(at: At): { q: number; r: number } {
+/** Pack art sits beside this file in source, and beside index.js once the
+ *  server is bundled (see server/scripts/build.mjs). */
+const ART_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'art');
+
+/** Give a map its picture: an ordinary asset of this campaign, owned by the DM
+ *  who loaded the pack, so it counts, exports and deletes like any upload. */
+function setArt(campaignId: string, uploaderId: string, mapId: string, title: string, file: string): void {
+  const buf = fs.readFileSync(path.join(ART_DIR, file));
+  const { width = 0, height = 0 } = imageSize(buf);
+  const ext = path.extname(file).slice(1);
+  const hash = hashBytes(buf);
+  const asset = assets.create({
+    campaign_id: campaignId, uploaderId, kind: 'map', filename: file, ext, mime: `image/${ext}`,
+    bytes: buf.length, width, height, title, content_hash: hash,
+  });
+  storeAsset(buf, `${asset.id}.${asset.ext}`, hash, asset.id);
+  maps.update(mapId, { bgAssetId: asset.id });
+}
+
+/** Axial hex for a position. Offsets are odd-r, the convention `centerHex` uses. */
+function hexOn(at: At, grid: GridConfig): { q: number; r: number } {
+  if ('x' in at) return pixelToHex(at, grid);
   return { q: at.col - (at.row - (at.row & 1)) / 2, r: at.row };
 }
 
@@ -168,7 +210,7 @@ export function packAlreadyLoaded(pack: ChapterPack, campaignId: string): boolea
   return !!first && maps.forCampaign(campaignId).some((m) => m.name === first);
 }
 
-export function applyChapterPack(pack: ChapterPack, campaignId: string, campaignSystem: GameSystem): PackReport {
+export function applyChapterPack(pack: ChapterPack, campaignId: string, campaignSystem: GameSystem, uploaderId: string): PackReport {
   if (pack.system !== campaignSystem) throw new Error(`"${pack.name}" is a ${pack.system} chapter; this campaign is ${campaignSystem}.`);
   if (packAlreadyLoaded(pack, campaignId)) {
     throw new Error(`"${pack.name}" is already in this campaign — its first map, "${pack.maps[0].name}", exists. Delete or rename that map to load it again.`);
@@ -214,9 +256,25 @@ export function applyChapterPack(pack: ChapterPack, campaignId: string, campaign
     for (const m of pack.maps) {
       const map = maps.create(campaignId, m.name, m.scene);
       report.maps++;
+      let grid: GridConfig = m.scene ? DEFAULT_SCENE_GRID : DEFAULT_GRID;
       if (!m.scene && m.grid) {
-        const grid: GridConfig = { ...DEFAULT_GRID, hexSize: m.grid.hexSize, cols: m.grid.cols, rows: m.grid.rows };
+        grid = { ...DEFAULT_GRID, hexSize: m.grid.hexSize, cols: m.grid.cols, rows: m.grid.rows, ...(m.art ? { gridOpacity: 0.08 } : {}) };
         maps.setGrid(map.id, grid);
+      }
+      const hexAt = (at: At) => hexOn(at, grid);
+      const px = ([x, y]: Px) => ({ x, y });
+      if (m.art) setArt(campaignId, uploaderId, map.id, m.name, m.art);
+      if (m.walls) maps.setWalls(map.id, m.walls.map((w) => ({ id: newId(), points: w.points.map(px), type: w.type ?? 'solid', flip: !!w.flip })));
+      if (m.doors) {
+        maps.setDoors(map.id, m.doors.map((o) => ({
+          id: newId(), a: px(o.a), b: px(o.b), open: !!o.open, type: o.type ?? 'door', locked: !!o.locked, keyName: o.keyName ?? null,
+        })));
+      }
+      if (m.lights) {
+        maps.setLights(map.id, m.lights.map((l) => ({
+          id: newId(), ...px(l.at), brightRadius: l.bright, dimRadius: l.dim,
+          ...(l.color ? { color: l.color } : {}), ...(l.name ? { name: l.name } : {}),
+        })));
       }
       if (m.spawn) maps.setSpawn(map.id, hexAt(m.spawn));
 
@@ -235,27 +293,33 @@ export function applyChapterPack(pack: ChapterPack, campaignId: string, campaign
       const characterByKey = new Map<string, string>();
       for (const t of m.tokens ?? []) {
         const entry = npcById(slug(pack.system, t.npc))!;
-        const sheet = structuredClone(entry.sheet) as SheetData;
+        const own = t.reuse
+          ? characters.forCampaign(campaignId).find((c) => !c.ownerUserId && c.name === (t.name ?? entry.name)) : undefined;
+        const sheet = structuredClone(own?.sheet ?? entry.sheet) as SheetData;
         // The stat block's ability text belongs in the DM's notes, exactly
         // as it does when the DM spawns the creature from the bestiary.
-        const abilities = typeof sheet.notes === 'string' ? sheet.notes.trim() : '';
-        delete sheet.notes;
         const name = t.name ?? entry.name;
-        const character = characters.create(campaignId, null, name, pack.system, sheet);
-        characters.setParent(character.id, parentFor(t.folder));
-        const note = [t.dmNote, abilities].filter(Boolean).join('\n\n');
-        if (note) dmNotes.set(campaignId, character.id, note);
+        let character = own;
+        if (!character) {
+          const abilities = typeof sheet.notes === 'string' ? sheet.notes.trim() : '';
+          delete sheet.notes;
+          character = characters.create(campaignId, null, name, pack.system, sheet);
+          characters.setParent(character.id, parentFor(t.folder));
+          const note = [t.dmNote, abilities].filter(Boolean).join('\n\n');
+          if (note) dmNotes.set(campaignId, character.id, note);
+          report.characters++;
+        }
         if (t.key) characterByKey.set(t.key, character.id);
-        report.characters++;
 
         const wild = sheet.wildCard === true;
         const hp = systemFor(pack.system).hp(sheet);
         const hex = hexAt(t.at);
         const token = tokens.create({
-          mapId: map.id, characterId: character.id, name, artAssetId: null,
+          mapId: map.id, characterId: character.id, name,
+          artAssetId: typeof sheet.tokenImageAssetId === 'string' && sheet.tokenImageAssetId ? sheet.tokenImageAssetId : null,
           q: hex.q, r: hex.r, layer: t.hidden ? 'gm' : 'token',
           size: t.size ?? 1.5, shape: wild ? 'hexagon' : 'circle',
-          color: t.color ?? '#6c9bd2',
+          color: own && typeof sheet.tokenColor === 'string' && sheet.tokenColor ? sheet.tokenColor : t.color ?? '#6c9bd2',
           vision: null, bar: hp.maxHp > 0 ? hp : null, light: null,
         });
         if (sheet.vehicle === true) tokens.update(token.id, { mountable: true, maxRiders: vehicleSeats(sheet) });
@@ -308,6 +372,9 @@ export function applyChapterPack(pack: ChapterPack, campaignId: string, campaign
             return contentId ? { ...it, contentId } : it;
           }),
           parentId: keeperId,
+          // Shut until the DM opens it. An open shop is listed on every
+          // player's screen, which would announce a place they have not been.
+          playersCanBuy: false,
         });
         report.shops++;
       }

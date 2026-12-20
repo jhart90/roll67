@@ -32,7 +32,7 @@ await api('/api/campaigns/join', { inviteCode: camp.inviteCode }, pl.token);
 const other = (await api('/api/campaigns', { name: 'Pack Test 5e', system: 'dnd5e' }, dm.token)).data.campaign;
 
 const list = await api(`/api/campaigns/${camp.id}/chapter-packs`, null, dm.token);
-const pack = list.data.packs?.[0];
+const pack = list.data.packs?.find((p) => p.id === 'csb-ch3-stable-government');
 ok(list.status === 200 && !!pack && pack.loaded === false, 'a SWADE campaign is offered the chapter, not yet loaded');
 if (other) {
   const none = await api(`/api/campaigns/${other.id}/chapter-packs`, null, dm.token);
@@ -67,7 +67,7 @@ s1.close();
 const again = await api(`/api/campaigns/${camp.id}/chapter-packs/${pack.id}`, null, dm.token, 'POST');
 ok(again.status === 409, 'a second load is refused', again.data.error ?? '');
 const relist = await api(`/api/campaigns/${camp.id}/chapter-packs`, null, dm.token);
-ok(relist.data.packs[0].loaded === true, 'and the pack now reads as loaded');
+ok(relist.data.packs.find((p) => p.id === pack.id).loaded === true, 'and the pack now reads as loaded');
 
 // A fresh join sees the whole chapter.
 const s2 = await connect(dm.token);
@@ -76,6 +76,50 @@ s2.emit('joinCampaign', { campaignId: camp.id });
 const after = await st2;
 ok(after.campaign.activeMapId === before.campaign.activeMapId, 'the active map did not move');
 s2.close();
+
+// The auditions pack: finished maps, and the chapter's own Quintus and Severin
+// rather than second copies of them.
+const opening = 'csb-ch3-citizens-council';
+const aud = await api(`/api/campaigns/${camp.id}/chapter-packs/${opening}`, null, dm.token, 'POST');
+const a = aud.data.report ?? {};
+ok(aud.status === 200 && a.maps === 2, 'the auditions load on top: 2 maps', aud.data.error ?? '');
+ok(a.handouts === 13, '13 handouts', String(a.handouts));
+ok(a.tokens - a.characters === 4, 'Quintus, Severin, the goat and its owner reuse a sheet', `${a.tokens} tokens, ${a.characters} sheets`);
+const s3 = await connect(dm.token);
+const st3 = waitFor(s3, 'campaignState');
+s3.emit('joinCampaign', { campaignId: camp.id });
+const full = await st3;
+const people = (n) => full.characters.filter((c) => c.name === n).length;
+ok(people('Quintus Formulatus') === 1 && people('Marcus Severin') === 1 && people('Goat Owner') === 1, 'nobody is doubled');
+const hallId = full.maps.find((m) => m.name === 'Rome: Council Audition Hall')?.id;
+const shown = waitFor(s3, 'mapState', 8000, (p) => p.map?.id === hallId).catch(() => null);
+s3.emit('viewMap', { mapId: hallId });
+const hall = await shown;
+ok(hall?.map.bgWidth === 1672 && hall?.map.bgHeight === 941, 'the hall has its art at full size', `${hall?.map.bgWidth}x${hall?.map.bgHeight}`);
+const art = hall?.map.bgUrl ? await fetch(`${BASE}${hall.map.bgUrl}`) : null;
+ok(art?.status === 200 && Number((await art.arrayBuffer()).byteLength) > 100000, 'and the picture is really served');
+const sev = hall?.tokens?.find((t) => t.name === 'Marcus Severin');
+ok(sev?.layer === 'gm', 'Severin waits on the GM layer');
+s3.close();
+
+// Nothing a pack loads may reach a player who has not been there: not the map
+// names, not the handouts, not an open shop, not a prop in the compendium.
+const ps = await connect(pl.token);
+const heard = [];
+ps.onAny((ev, p) => heard.push(`${ev} ${JSON.stringify(p)}`));
+const pst = waitFor(ps, 'campaignState');
+ps.emit('joinCampaign', { campaignId: camp.id });
+await pst;
+await new Promise((r) => setTimeout(r, 800));
+const spoilers = ['Council Audition Hall', 'Applicants’ Courtyard', 'Citizenship Packet', 'Painted Sign', 'Applicant Token', 'Applicants’ Refreshments', 'Severin', 'Goat', 'Crispina', 'Chancery'];
+// The compendium props of Chapter 3 proper are named for the DM to hand out and were always public.
+const leaked = spoilers.filter((w) => heard.some((h) => !h.startsWith('customItems') && !h.startsWith('campaignState') && h.includes(w)));
+const inState = heard.filter((h) => h.startsWith('campaignState')).map((h) => { const o = JSON.parse(h.slice(14)); delete o.customItems; return JSON.stringify(o); }).join('');
+leaked.push(...spoilers.filter((w) => inState.includes(w)));
+ok(heard.length > 3 && leaked.length === 0, 'a player is told nothing about any of it', leaked.join(', '));
+ok(!heard.some((h) => h.includes('Applicant Token')), 'and the auditions put nothing in the compendium');
+ps.close();
+await new Promise((r) => setTimeout(r, 300));
 
 console.log(failures ? `\n${failures} failure(s)` : '\nchapter pack: all good');
 process.exit(failures ? 1 : 0);

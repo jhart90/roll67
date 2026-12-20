@@ -877,6 +877,13 @@ const ROWS: Row[] = [
     pace: 6,
     note: 'Extra. An augur with a sense of occasion. On crossing day he may declare the weather an unfavourable omen; omens can be reinterpreted by anyone who sounds confident enough.' },
 
+  { name: 'Goat', category: 'Rome', tier: 0, wild: false,
+    attrs: ['d8', 'd4', 'd6', 'd6', 'd6'],
+    skills: [['Athletics', 'd6'], ['Fighting', 'd4'], ['Notice', 'd6']],
+    attacks: [['Headbutt', 'Fighting', '1d6!', 'bludgeoning', 5]],
+    pace: 8,
+    note: 'Extra. A perfectly ordinary goat. It eats wax tablets, rope and applications, in that order of preference.' },
+
   // ---------- Nazareth (Scenario) ----------
   // NPCs for the first-century time-intrusion scenario. Novice-tuned: low
   // Toughness, simple actions. SWADE has no Throwing skill — thrown weapons

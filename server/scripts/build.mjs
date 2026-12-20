@@ -36,3 +36,5 @@ await build({
 
 // db.ts reads schema.sql beside itself; in the bundle "beside itself" is dist/.
 fs.copyFileSync(path.join(root, 'src', 'db', 'schema.sql'), path.join(outdir, 'schema.sql'));
+// Chapter-pack map art, for the same reason (packs/chapterPack.ts).
+fs.cpSync(path.join(root, 'src', 'packs', 'art'), path.join(outdir, 'art'), { recursive: true });

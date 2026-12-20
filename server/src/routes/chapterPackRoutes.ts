@@ -9,12 +9,13 @@ import { broadcastHandouts, broadcastTables } from '../live/handlers/table.js';
 import { broadcastShops, broadcastWorldFolders } from '../live/handlers/world.js';
 import { applyChapterPack, packAlreadyLoaded, type ChapterPack } from '../packs/chapterPack.js';
 import { CSB_CHAPTER_3 } from '../packs/csbChapter3.js';
+import { CSB_AUDITIONS } from '../packs/csbAuditions.js';
 
 /**
  * Chapter packs over HTTP: the DM asks what prepared chapters fit this
  * campaign, and loads one. Loading only adds — see chapterPack.ts.
  */
-const PACKS: ChapterPack[] = [CSB_CHAPTER_3];
+const PACKS: ChapterPack[] = [CSB_CHAPTER_3, CSB_AUDITIONS];
 
 /** Injected once the socket server exists; routes are mounted before it. */
 let ioRef: Server | null = null;
@@ -46,7 +47,7 @@ chapterPackRouter.post('/campaigns/:id/chapter-packs/:packId', requireAuth, (req
 
   let report;
   try {
-    report = applyChapterPack(pack, campaign.id, campaign.system);
+    report = applyChapterPack(pack, campaign.id, campaign.system, (req as AuthedRequest).user!.id);
   } catch (err) {
     return res.status(409).json({ error: err instanceof Error ? err.message : 'The chapter could not be loaded.' });
   }

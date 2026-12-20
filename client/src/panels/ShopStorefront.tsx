@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { shopTotal } from 'shared';
 import { intents, useGameStore } from '../store/game';
 
 /** Full-screen storefront the DM presents to players; they buy from it live. */
@@ -51,22 +52,23 @@ export function ShopStorefront() {
 
         <div className="storefront-items">
           <table className="shop-table">
-            <thead><tr><th>Item</th><th>{shop.currency}</th><th>stock</th><th /></tr></thead>
+            <thead><tr><th>Item</th><th>{shop.currency}{shop.taxPct ? ` (incl. ${shop.taxPct}% tax)` : ''}</th><th>stock</th><th /></tr></thead>
             <tbody>
               {shop.items.map((it, i) => {
                 const soldOut = it.qty === 0;
-                const tooPoor = purse < it.price;
+                const total = shopTotal(it.price, shop.taxPct);
+                const tooPoor = purse < total;
                 return (
                   <tr key={i} className={soldOut ? 'sold-out' : ''}>
                     <td>{it.name}{it.notes ? <span className="dim"> · {it.notes}</span> : null}</td>
-                    <td>{it.price}</td>
+                    <td title={total !== it.price ? `${it.price} + ${shop.taxPct}% tax` : undefined}>{total}</td>
                     <td>{it.qty < 0 ? '∞' : it.qty}</td>
                     <td>
                       {soldOut ? <span className="dim">sold out</span> : (
                         <button
                           className="link"
                           disabled={!target || tooPoor}
-                          title={tooPoor ? `Not enough ${currencyField}` : `Buy for ${it.price} ${shop.currency}`}
+                          title={tooPoor ? `Not enough ${currencyField}` : `Buy for ${total} ${shop.currency}`}
                           onClick={() => target && intents.buyItem(shop.id, i, target)}
                         >
                           buy

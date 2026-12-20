@@ -1,12 +1,20 @@
 import { useRef, useState } from 'react';
-import type { Character, Macro } from 'shared';
-import { castableLevels, combatActions, swadeStowedRollable, systemFor } from 'shared';
+import type { Character, Macro, TokenView } from 'shared';
+import { castableLevels, combatActions, swadeStowedRollable, sweepBlocked, sweepCaught, systemFor } from 'shared';
 import { intents, useGameStore } from '../store/game';
 import { readableOn } from '../util/playerColor';
 import { WHEEL_COLORS, WHEEL_NEUTRALS } from '../util/palette';
 
+/** What a Sweep pill has to look at: who is standing where, and what is spent. */
+interface Board {
+  tokens: Record<string, TokenView>;
+  mapId: string | null;
+  feetPerHex: number;
+  budgets: Record<string, { swept?: boolean }>;
+}
+
 /** Whether a pill can currently fire, and why not (out of item / spell slot). */
-function pillDisabled(m: Macro, characters: Character[]): { disabled: boolean; reason?: string } {
+function pillDisabled(m: Macro, characters: Character[], board: Board): { disabled: boolean; reason?: string } {
   if (!m.characterId) return { disabled: false };
   const char = characters.find((c) => c.id === m.characterId);
   if (!char) return { disabled: false }; // sheet not loaded here — let the server decide
@@ -16,6 +24,13 @@ function pillDisabled(m: Macro, characters: Character[]): { disabled: boolean; r
     // A pinned weapon that has been put away. The server refuses it anyway;
     // saying so on the pill saves the round trip and the error toast.
     if (action.stowed) return { disabled: true, reason: `${action.label} isn't in hand — tick Wielded on its card` };
+    if (action.sweep) {
+      const src = Object.values(board.tokens).find((t) => t.characterId === char.id && t.mapId === board.mapId);
+      if (!src) return { disabled: true, reason: `${char.name} isn't on this map` };
+      const caught = sweepCaught(src, Object.values(board.tokens), action.rangeFt, board.feetPerHex);
+      const why = sweepBlocked(caught.length, board.budgets[src.id]?.swept === true);
+      if (why) return { disabled: true, reason: why };
+    }
     return { disabled: false };
   }
   if (m.rollableId) {
@@ -95,6 +110,12 @@ export function Toolbar() {
   // else's, and nothing on screen would say so.
   const previewing = useGameStore((s) => !!s.viewingAs);
 
+  const tokens = useGameStore((s) => s.tokens);
+  const mapId = useGameStore((s) => s.map?.id ?? null);
+  const feetPerHex = useGameStore((s) => s.map?.grid.feetPerHex ?? 5);
+  const budgets = useGameStore((s) => s.moveBudgets);
+  const board: Board = { tokens, mapId, feetPerHex, budgets };
+
   if (!you) return null;
 
   function addPill(e: React.FormEvent) {
@@ -124,7 +145,7 @@ export function Toolbar() {
   return (
     <div className="toolbar">
       {macros.map((m, i) => {
-        const { disabled, reason } = pillDisabled(m, characters);
+        const { disabled, reason } = pillDisabled(m, characters, board);
         const kind = m.actionId ? 'Action' : m.characterId ? 'Sheet roll' : m.command;
         return (
           <div

@@ -165,6 +165,10 @@ export interface CombatAction {
    *  the weapon's row (so it greys out once the spear has been thrown) but
    *  never spends the throw. */
   meleeMode?: boolean;
+  /** SWADE: this is the Sweep Edge — one Fighting roll against everyone within
+   *  the weapon's Reach, at this penalty (0 for Improved Sweep). It picks its
+   *  own targets, so it never goes through click-to-target. */
+  sweep?: { penalty: number };
   /** SWN: shock — this much damage lands even on a MISS against targets
    *  whose AC is at or below shockAc (the "shock N/AC M" weapon tag). */
   shockDamage?: number;

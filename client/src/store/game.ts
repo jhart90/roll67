@@ -2,7 +2,7 @@ import type { PlayingCard, QyAction, QyState, QyStatePayload, WallCheckPassedPay
 import { canMoveToken } from 'shared';
 import { create } from 'zustand';
 import { type StorageReportPayload, type UpdateMapObjectPayload,
-  C2S, S2C, aoeCentredOnSelf, castableLevels, combatActions, systemFor,
+  C2S, S2C, aoeCentredOnSelf, castableLevels, combatActions, sweepBlocked, sweepCaught, systemFor,
   type AoeBurstPayload, type AoePreviewShownPayload, type AoeShape, type CampaignInfo, type CampaignStatePayload, type Character, type ChatMessage,
   type CombatAction, type CustomItem, type CustomNpcView, type DieRoll, type DirectoryPayload, type HpFloatPayload, type ImpactKind,
   type Door, type DoorType, type Drawing, type DrawingLayerName, type GameSystem, type GridConfig, type Handout, type Hex,
@@ -2339,6 +2339,11 @@ export const intents = {
     socket.emit(C2S.TEST_OUTCOME, p);
     useGameStore.setState({ testPrompt: null });
   },
+  /** SWADE Sweep: no target to pick — the server finds everyone in reach. */
+  sweep: (characterId: string, actionId: string, sourceTokenId: string, adv: 'adv' | 'dis' | null) => {
+    jumpToChat();
+    socket.emit(C2S.COMBAT_ACTION, { characterId, actionId, sourceTokenId, targetTokenId: sourceTokenId, adv });
+  },
   runMacro: (macroId: string) => {
     const s = useGameStore.getState();
     const m = s.macroList.find((x) => x.id === macroId);
@@ -2352,6 +2357,15 @@ export const intents = {
       if (!action) { s.clearError(); useGameStore.setState({ errorToast: `${m.name} is not available right now.` }); return; }
       const src = Object.values(s.tokens).find((t) => t.characterId === char.id && t.mapId === s.map?.id);
       if (!src) { useGameStore.setState({ errorToast: `Place ${char.name}'s token on this map first.` }); return; }
+      if (action.sweep) {
+        const caught = sweepCaught(src, Object.values(s.tokens), action.rangeFt, s.map?.grid.feetPerHex ?? 5);
+        const blocked = sweepBlocked(caught.length, s.moveBudgets[src.id]?.swept === true);
+        if (blocked) { s.toast(blocked); return; }
+        if (window.confirm(`Sweep hits everyone in reach, friends included: ${caught.map((t) => t.name).join(', ')}. Swing?`)) {
+          intents.sweep(char.id, action.id, src.id, null);
+        }
+        return;
+      }
       if (action.aoe) s.beginAoeTargeting(char.id, src.id, action, null);
       else s.beginTargeting(char.id, src.id, action, null);
       return;

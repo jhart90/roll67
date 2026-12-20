@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'socket.io';
 import {
-  C2S, S2C, roll, systemFor, bestCastLevel, combatActions, critRange, hexDistance, hexToPixel, inBounds, num, rows, str, fmtMod,
+  C2S, S2C, roll, systemFor, bestCastLevel, combatActions, hasEdge, offHandEdge, jokerDoubleEdge, calculatingOffset, soakBonus, sweepCaught, sweepBlocked, woundPenalty, critRange, hexDistance, hexToPixel, inBounds, num, rows, str, fmtMod,
   AMMO_BY_ROF, BENNY_FLIP_MS, MAX_WOUNDS, SECONDS_PER_ROUND, TIME_STEPS, restRecovery,
   CHASE_TRACK_DEFAULT, INITIATIVE_SLOTS, chaseIncrement, chaseAction, chaseRangeYards, changePosition, clampToTrack, speedBonus, canFlee, fleePenalty,
   opposedManeuver, ramDamage, boardOutcome, BOARD_MOD, EVADE_MOD, UNSTABLE_PLATFORM_MOD, FALL_FROM_VEHICLE_DAMAGE,
@@ -42,6 +42,8 @@ function requireCampaign(socket: Socket) {
 // single die within ~1700ms (delay 0 + dur up to 1450-1700ms). Add a 1s pause
 // on top per the requested "wait for the animation, pause a beat" pacing.
 const SAVE_STEP_DELAY_MS = 2800;
+/** Between one Sweep target's damage card and the next. */
+const SWEEP_DAMAGE_GAP_MS = 3500;
 
 /**
  * Tests the dice have answered but the DM has not yet judged: the win is a
@@ -457,6 +459,58 @@ function recallingThisTurn(campaignId: string, characterId: string): boolean {
   return swadeRecalling.get(campaignId)?.has(characterId) ?? false;
 }
 
+/** What each character's Edges have already done this turn, and which weapons
+ *  they have swung — the once-per-turn half of the action ledger. */
+interface EdgeTurn { used: Set<string>; swung: Array<{ index: number; ranged: boolean }> }
+const swadeEdgeTurns = new Map<string, Map<string, EdgeTurn>>();
+function edgeTurnOf(campaignId: string, characterId: string): EdgeTurn | undefined {
+  return swadeEdgeTurns.get(campaignId)?.get(characterId);
+}
+function edgeUsed(campaignId: string, characterId: string, edge: string): boolean {
+  return edgeTurnOf(campaignId, characterId)?.used.has(edge) ?? false;
+}
+/** Record something for this turn. Outside a fight there are no turns, so
+ *  nothing is ever "already used" and nothing is kept. */
+function noteEdgeTurn(campaignId: string, characterId: string, note: (t: EdgeTurn) => void): void {
+  if (!initiative.get(campaignId).active) return;
+  const per = swadeEdgeTurns.get(campaignId) ?? new Map<string, EdgeTurn>();
+  swadeEdgeTurns.set(campaignId, per);
+  const turn = per.get(characterId) ?? { used: new Set<string>(), swung: [] };
+  per.set(characterId, turn);
+  note(turn);
+}
+export function sweptThisTurn(campaignId: string, characterId: string): boolean {
+  return edgeUsed(campaignId, characterId, 'Sweep');
+}
+
+/** Everything the ledger holds, gone: a new turn, or the end of the fight. */
+function clearTurnLedger(campaignId: string): void {
+  swadeActionCounts.delete(campaignId);
+  swadeRecalling.delete(campaignId);
+  swadeEdgeTurns.delete(campaignId);
+}
+
+/** The Action Card this character is acting on, if cards are in play. */
+function actionCardRank(campaignId: string, characterId: string): number | undefined {
+  const st = initiative.get(campaignId);
+  if (!st.active) return undefined;
+  return st.entries.find((e) => (e.tokenId ? tokens.byId(e.tokenId)?.characterId : undefined) === characterId)?.card?.rank;
+}
+
+/**
+ * Is this the second weapon's attack that Two-Fisted (or Two-Gun Kid) gives
+ * away? It has to be a DIFFERENT weapon from one already used the same way
+ * this turn, and it is given once. Names the Edge, or null.
+ */
+function freeOffHand(campaignId: string, actor: Character, action: CombatAction): string | null {
+  if (action.source !== 'attack' || action.healsWounds || action.maneuver || action.sweep || action.id === 'unarmed') return null;
+  const edge = offHandEdge(actor.sheet, action.ranged);
+  const turn = edgeTurnOf(campaignId, actor.id);
+  if (!edge || !turn || turn.used.has(edge)) return null;
+  return turn.swung.some((w) => w.ranged === action.ranged && w.index !== action.index)
+    && !turn.swung.some((w) => w.index === action.index) ? edge : null;
+}
+
 /** How many actions this character has already spent this turn — what the
  *  Multi-Action penalty is counted from, and what the turn coach reads. */
 export function actionsTakenThisTurn(campaignId: string, characterId: string): number {
@@ -678,8 +732,7 @@ function finishTurnTransition(io: Server, campaignId: string, state: InitiativeS
       p.steadied = false;
     }
   }
-  swadeActionCounts.delete(campaignId);
-  swadeRecalling.delete(campaignId);
+  clearTurnLedger(campaignId);
   if (prev?.system === 'swade') expireTurnConditions(io, campaignId, prev);
   const ch = combatantChar(state, state.turnIdx);
   if (ch?.system === 'swade') startOfTurnRecovery(io, campaignId, ch);
@@ -2597,6 +2650,10 @@ interface ShotMods {
   wildAttack: boolean;
   /** A banked Support bonus this roll consumed — the caller clears it. */
   spendSupport: number;
+  /** Once-per-turn Edges this roll leaned on — the caller marks them used. */
+  edges: string[];
+  /** A second weapon's attack given away by an Edge: it costs no action. */
+  freeAction: boolean;
   /** Why this shot cannot be taken at all, when it cannot. */
   blocked?: string;
 }
@@ -2610,6 +2667,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
   let dmgBonus = 0;
   let wildAttack = false;
   let spendSupport = 0;
+  const edges: string[] = [];
       let mod = 0;
       const tags: string[] = [];
       // A healer works against the patient's own condition: their Wound
@@ -2708,7 +2766,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
             && !conditionsOf(c.sheet).includes('incapacitated');
         });
         if (adjacentFoe) {
-          return { mod, tags, dmgBonus, wildAttack, spendSupport, blocked:
+          return { mod, tags, dmgBonus, wildAttack, spendSupport, edges, freeAction: false, blocked:
             `${action.label} is too big to fire with a foe in reach — pistols only in melee.` };
         }
       }
@@ -2732,7 +2790,17 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       const myEntry = initState.active ? initState.entries.find((e) => (e.tokenId ? tokens.byId(e.tokenId)?.characterId : undefined) === actor.id) : undefined;
       if (myEntry?.card?.rank === 15) { mod += 2; dmgBonus += 2; tags.push('+2 Joker'); }
       // Multi-Action: −2 per extra action this turn (−4 max).
-      const map2 = multiActionPenaltyFor(campaignId, actor.id);
+      // Two-Fisted / Two-Gun Kid: the second weapon's attack rides along with
+      // the first, so it is penalised only for whatever came before THAT.
+      const offHand = freeOffHand(campaignId, actor, action);
+      const map2 = offHand
+        ? Math.min(2, Math.max(0, actionsTakenThisTurn(campaignId, actor.id) - 1)) * -2
+        : multiActionPenaltyFor(campaignId, actor.id);
+      if (offHand) {
+        edges.push(offHand);
+        tags.push(`${offHand} (no Multi-Action penalty)`);
+        if (!hasEdge(actor.sheet, 'Ambidextrous')) { mod -= 2; tags.push('−2 Off hand'); }
+      }
       if (map2) { mod += map2; tags.push(`${map2} Multi-Action`); }
       // The turn coach counts actions off this, so it has to hear about one
       // the moment it is spent rather than at the next move.
@@ -2819,7 +2887,15 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       if (chaseCtx?.targetEvading) { mod += EVADE_MOD; tags.push('−2 target is Evading'); }
       if (chaseSelf.evading) { mod += EVADE_MOD; tags.push('−2 Evading'); }
       if (action.ranged && chaseSelf.unstable) { mod += UNSTABLE_PLATFORM_MOD; tags.push('−2 Unstable Platform'); }
-  return { mod, tags, dmgBonus, wildAttack, spendSupport };
+      if (action.sweep?.penalty) { mod += action.sweep.penalty; tags.push(`−${-action.sweep.penalty} Sweep`); }
+      // Calculating, last of all: it needs every penalty on the table — the
+      // sheet's own Wounds and Distraction included — before it can say how
+      // much of them to ignore.
+      if (!edgeUsed(campaignId, actor.id, 'Calculating')) {
+        const back = calculatingOffset(actor.sheet, actionCardRank(campaignId, actor.id), [...traitModWhy(actor.sheet), ...tags]);
+        if (back > 0) { mod += back; tags.push(`+${back} Calculating`); edges.push('Calculating'); }
+      }
+  return { mod, tags, dmgBonus, wildAttack, spendSupport, edges, freeAction: !!offHand };
 }
 
   /**
@@ -2918,8 +2994,126 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       : { mod: shot.mod, tags: shot.tags });
   }, 'ATTACK_PREVIEW'));
 
+  /** One Sweep: the single Fighting roll every target shares, and what it did
+   *  to each of them. */
+  interface SweepCtx {
+    attack: ReturnType<typeof roll>;
+    critFail: boolean;
+    results: Array<{
+      tgt: Token; total: number; tn: number; tnName: string; hit: boolean; raise: boolean; mod: number; tags: string[];
+      /** Damage and everything after it, for this target at this total. */
+      land: (total: number) => void;
+    }>;
+    edges: Set<string>;
+    wildAttack: boolean;
+    spendSupport: boolean;
+  }
+
+  /**
+   * The Sweep Edge: one Fighting roll against everyone within Reach.
+   *
+   * Each target goes through the SAME resolution an ordinary attack does —
+   * their own Parry, Gang Up, Size and Vulnerable, their own damage roll — with
+   * two differences: the dice are shared, and the attack costs one action
+   * however many people are standing there.
+   */
+  function resolveSweep(p: CombatActionPayload): void {
+    const d = requireCampaign(socket);
+    const actor = characters.byId(p.characterId);
+    if (!actor || actor.campaignId !== d.campaignId) throw new Error('Unknown character.');
+    if (d.role !== 'dm' && actor.ownerUserId !== d.userId) {
+      emitError(socket, 'You can only act with your own character.');
+      return;
+    }
+    const action = combatActions(actor).find((a) => a.id === p.actionId);
+    if (!action?.sweep || !action.attackExpr) { emitError(socket, 'That action is no longer available.'); return; }
+    // The gates that stop the actor rather than one target's attack. Asked
+    // here so a Shaken sweeper is told once, not once per foe.
+    const conds = conditionsOf(actor.sheet);
+    const stop = ['incapacitated', 'stunned', 'shaken'].find((c) => conds.includes(c));
+    if (stop) { emitError(socket, `${actor.name} is ${stop} and can't sweep.`); return; }
+    if (recallingThisTurn(d.campaignId, actor.id)) {
+      emitError(socket, `${actor.name} spent this turn recalling a weapon — attack again next turn.`);
+      return;
+    }
+    const src = tokens.byId(p.sourceTokenId);
+    const map = src ? maps.byId(src.mapId) : undefined;
+    if (!src || !map || map.campaignId !== d.campaignId || src.characterId !== actor.id) {
+      emitError(socket, 'Place this character on the map first.');
+      return;
+    }
+    const srcPx = hexToPixel({ q: src.q, r: src.r }, map.grid);
+    const segs = sightSegments(map.walls, map.doors, srcPx);
+    const caught = sweepCaught(src, tokens.forMap(src.mapId), action.rangeFt, map.grid.feetPerHex)
+      .filter((t) => !rayBlocked(srcPx, hexToPixel({ q: t.q, r: t.r }, map.grid), segs));
+    const blocked = sweepBlocked(caught.length, sweptThisTurn(d.campaignId, actor.id));
+    if (blocked) { emitError(socket, blocked); return; }
+
+    const attack = roll(action.attackExpr);
+    const ctx: SweepCtx = {
+      attack, critFail: critFailFor(io, d.campaignId, actor, attack.dice),
+      results: [], edges: new Set(), wildAttack: false, spendSupport: false,
+    };
+    for (const t of caught) {
+      resolveCombatAction({ ...p, targetTokenId: t.id, calledShot: null, rof: undefined }, ctx);
+    }
+    if (ctx.results.length === 0) return;
+
+    // Paid once, after the last target was measured, so no target's roll is
+    // penalised for the swing that is hitting the one beside them.
+    spendAction(d.campaignId, actor.id);
+    noteEdgeTurn(d.campaignId, actor.id, (t) => {
+      t.used.add('Sweep');
+      for (const e of ctx.edges) t.used.add(e);
+      t.swung.push({ index: action.index, ranged: false });
+    });
+    emitMoveBudget(io, d.campaignId, src.id);
+    if (ctx.spendSupport) persistSheet(io, d.campaignId, characters.byId(actor.id) ?? actor, { supportBonus: 0 });
+    if (ctx.wildAttack) applyConditionTo(io, d.campaignId, characters.byId(actor.id) ?? actor, 'vulnerable', 'Wild Attack');
+
+    const anyHit = ctx.results.some((r) => r.hit);
+    const weapon = action.label.replace(/^Sweep \((.*)\)$/, '$1');
+    const sweepMsg = chat.add(d.campaignId, {
+      userId: d.userId, fromName: d.username, fromCharacter: actor.name, characterId: actor.id, kind: 'roll',
+      text: `${actor.name} sweeps ${ctx.results.length} targets with`,
+      callout: { what: `Sweep — ${weapon}`, tone: 'attack' },
+      actionName: weapon,
+      outcomeNote: ctx.critFail
+        ? 'MISS — a Critical Failure misses everyone'
+        : ctx.results.map((r) => `${r.tgt.name}: ${r.hit ? 'HIT' : 'MISS'}${r.raise ? ' (raise!)' : ''} — ${r.total} vs ${r.tnName} ${r.tn}`).join('\n'),
+      roll: {
+        ...attack,
+        modWhy: [...traitModWhy(actor.sheet), ...ctx.results.filter((r) => r.tags.length > 0).map((r) => `${r.tgt.name}: ${r.tags.join(', ')}`)],
+        outcome: anyHit ? 'success' as const : 'failure' as const,
+      },
+      recipients: null,
+    });
+    io.to(campaignRoom(d.campaignId)).emit(S2C.CHAT, { msg: sweepMsg });
+
+    /** Damage for each of these in turn, spaced so the cards do not pile up. */
+    const landAll = (hits: Array<{ land: () => void }>, delay: number): void => {
+      hits.forEach((h, i) => setTimeout(h.land, delay + i * SWEEP_DAMAGE_GAP_MS));
+    };
+    // A Benny rerolls the one roll, so it is measured against everyone again:
+    // whoever the first swing missed and the better one does not gets hit.
+    recordBennyRoll(io, d.campaignId, characters.byId(actor.id) ?? actor, 'trait', action.attackExpr, attack.total,
+      `their ${action.label} roll`, ctx.critFail, undefined, (total) => {
+        const turned = ctx.results.filter((r) => !r.hit && total + r.mod >= r.tn);
+        for (const r of turned) r.hit = true;
+        landAll(turned.map((r) => ({ land: () => r.land(total + r.mod) })), 0);
+      });
+    noteBennyRollMessage(actor.id, 'trait', sweepMsg.id);
+    emitBennyState(io, d.campaignId, characters.byId(actor.id) ?? actor);
+    landAll(ctx.results.filter((r) => r.hit).map((r) => ({ land: () => r.land(r.total) })), diceSettleDelayMs(attack.dice));
+  }
+
   socket.on(C2S.COMBAT_ACTION, safe(socket, (p: CombatActionPayload) => {
     if (!rollGate(socket)) return;
+    if (String(p.actionId).startsWith('sweep:')) resolveSweep(p);
+    else resolveCombatAction(p);
+  }, 'COMBAT_ACTION'));
+
+  function resolveCombatAction(p: CombatActionPayload, sweep?: SweepCtx): void {
     const d = requireCampaign(socket);
     const actorMaybe = characters.byId(p.characterId);
     if (!actorMaybe || actorMaybe.campaignId !== d.campaignId) throw new Error('Unknown character.');
@@ -3208,6 +3402,9 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
     let attackTn = 0;
     let attackTnName = 'TN';
     let attackExpr = '';
+    /** This target's own situational modifiers, for a Sweep's shared card. */
+    let attackTags: string[] = [];
+    let attackMod = 0;
     /** How many of a burst's shots landed, and how many landed well. One each
      *  for an ordinary single attack. */
     let burstHits = 1;
@@ -3266,15 +3463,29 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
         // Past the last thing that can call this shot off, so it costs an
         // action now. Deliberately here and not inside the modifier maths
         // above, which the hover preview shares and must leave no trace.
-        spendAction(d.campaignId, actor.id);
+        // A Sweep pays for itself once, when everyone has been measured.
+        if (sweep) {
+          for (const e of shot.edges) sweep.edges.add(e);
+          if (shot.wildAttack) sweep.wildAttack = true;
+          if (shot.spendSupport > 0) sweep.spendSupport = true;
+        } else {
+          // An off-hand attack given away by an Edge is not an action, but it
+          // is still acting: the walk that led here is spent either way.
+          if (shot.freeAction) commitMovementForCharacter(d.campaignId, actor.id);
+          else spendAction(d.campaignId, actor.id);
+          noteEdgeTurn(d.campaignId, actor.id, (t) => {
+            for (const e of shot.edges) t.used.add(e);
+            if (action.source === 'attack' && !action.healsWounds) t.swung.push({ index: action.index, ranged: action.ranged });
+          });
+        }
         const mod = shot.mod;
         const tags = shot.tags;
         dmgBonus += shot.dmgBonus;
-        if (shot.wildAttack) wildAttack = true;
+        if (shot.wildAttack && !sweep) wildAttack = true;
         // The turn coach counts actions off this, so it has to hear about one
         // the moment it is spent rather than at the next move.
-        emitMoveBudget(io, d.campaignId, src.id);
-        if (shot.spendSupport > 0) actor = persistSheet(io, d.campaignId, actor, { supportBonus: 0 });
+        if (!sweep) emitMoveBudget(io, d.campaignId, src.id);
+        if (shot.spendSupport > 0 && !sweep) actor = persistSheet(io, d.campaignId, actor, { supportBonus: 0 });
         if (mod) expr = mod > 0 ? `${expr}+${mod}` : `${expr}${mod}`;
         swadeMod = mod;
         if (tags.length) advTag = ` [${tags.join(', ')}]`;
@@ -3289,8 +3500,13 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       const burst = actor.system === 'swade' && effRof >= 2 && traitSides > 0
         ? rollBurst(traitSides, action.attackExpr.startsWith('best('), swadeMod, effRof)
         : null;
-      attackBreakdown = burst ? burst.breakdown : roll(expr);
-      if (actor.system === 'swade') {
+      attackBreakdown = sweep ? { ...sweep.attack, total: sweep.attack.total + swadeMod }
+        : burst ? burst.breakdown : roll(expr);
+      if (sweep) {
+        attackCritFail = sweep.critFail;
+        attackTags = advTag.replace(/^\s*\[/, '').replace(/\]\s*$/, '').split(', ').filter(Boolean);
+        attackMod = swadeMod;
+      } else if (actor.system === 'swade') {
         // Decided once, here: the Benny menu must know whether this roll is
         // rerollable at all, and a Critical Failure never is. A burst is
         // judged by proportion instead of by snake eyes — a handful of dice
@@ -3535,6 +3751,13 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
         return withRaiseDie(base, roll(raises > 1 ? `${raises}d6!` : '1d6!'));
       };
       let amountRoll = rollDamage();
+      // Dead Shot / Mighty Blow: holding a Joker, the first attack of the turn
+      // to land does double damage. Claimed here, where a hit is a hit, and
+      // carried into afterDefenses so a Benny reroll of it is doubled too.
+      const jokerEdge = actor.system === 'swade' && hit && action.source === 'attack' && action.effect === 'damage'
+        && actionCardRank(d.campaignId, actor.id) === 15 ? jokerDoubleEdge(actor.sheet, action.ranged) : null;
+      const doubled = !!jokerEdge && !edgeUsed(d.campaignId, actor.id, jokerEdge);
+      if (doubled) noteEdgeTurn(d.campaignId, actor.id, (t) => t.used.add(jokerEdge));
       // Savage Attacker: once per round, reroll a melee hit's damage and keep
       // the higher total (auto-applied — no reason to ever decline it).
       if (hit && action.source === 'attack' && !action.ranged && hasSavageAttacker(actor.sheet)) {
@@ -3550,7 +3773,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
        *  target's resistances have had their say. A function so a Benny
        *  reroll of this damage is measured exactly the same way. */
       const afterDefenses = (rolled: number): { magnitude: number; resistTag: string } => {
-        let magnitude = Math.max(0, rolled);
+        let magnitude = Math.max(0, rolled) * (doubled ? 2 : 1);
         let resistTag = '';
         // Cover Armor Bonus: the obstacle that made the shot harder also
         // absorbs part of what gets through (+2 armor per cover grade). SAID
@@ -3586,7 +3809,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
           // — and a roll that equals the number on the sheet reads as the
           // Shaken it is.
         }
-        return { magnitude, resistTag };
+        return { magnitude, resistTag: doubled ? ` (${jokerEdge} — Joker, double damage)${resistTag}` : resistTag };
       };
       /** What this blow did to a SWADE target once it landed — filled in by
        *  applyToTarget, read by a Benny reroll of the damage so a better total
@@ -3636,7 +3859,8 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
         recordBennyRoll(
           io, d.campaignId, actor, 'damage', action.amountExpr, amountRoll.total, `their ${action.label} damage`,
           false,
-          tough > 0 ? { tn: tough, tnName: 'Toughness', hit: amountRoll.total >= tough } : undefined,
+          // Doubled damage has to roll half the Toughness to tell.
+          tough > 0 ? { tn: doubled ? Math.ceil(tough / 2) : tough, tnName: doubled ? 'half Toughness' : 'Toughness', hit: amountRoll.total * (doubled ? 2 : 1) >= tough } : undefined,
           swadeTargetId ? (total) => landBetterDamage(total) : undefined,
         );
       }
@@ -3894,6 +4118,22 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       setTimeout(resolveDamage, SAVE_STEP_DELAY_MS);
       return;
     }
+    /** Land this attack at a given total. A reroll that turns a miss into a hit
+     *  has to say so: the damage code reads `hit` and `raise`, and used to run
+     *  on the original miss's answers — a Benny bought a card reading "No
+     *  damage". */
+    const landAt = (total: number): void => {
+      hit = true;
+      raise = actor.system === 'swade' && attackTn > 0 && total >= attackTn + 4;
+      resolveDamage();
+    };
+    if (attackBreakdown && sweep) {
+      sweep.results.push({
+        tgt, total: attackBreakdown.total, tn: attackTn, tnName: attackTnName, hit, raise,
+        mod: attackMod, tags: attackTags, land: landAt,
+      });
+      return;
+    }
     if (attackBreakdown) {
       // A to-hit roll always gets its own card first -- the target only
       // finds out whether (and how much) damage lands once that roll's own
@@ -3912,7 +4152,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
         recordBennyRoll(
           io, d.campaignId, actor, 'trait', attackExpr, attackBreakdown.total,
           `their ${action.label} roll`, attackCritFail,
-          { tn: attackTn, tnName: attackTnName, hit, ...(hit ? {} : { onHit: () => resolveDamage() }) },
+          { tn: attackTn, tnName: attackTnName, hit, ...(hit ? {} : { onHit: landAt }) },
         );
       }
       // Headline states who did what to whom; the action rides in its own
@@ -4007,7 +4247,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
       return;
     }
     resolveDamage();
-  }, 'COMBAT_ACTION'));
+  }
 
   // Lock in an AoE spell's template: recompute (never trust the client) which
   // tokens the shape actually covers on the server's own map data, then run
@@ -5012,7 +5252,11 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
     if (bennyPurse(d.campaignId, ch).total <= 0) return;
     // The new wounds do not penalise the roll to soak them: offset the wound
     // penalty by the wounds in this offer.
-    const expr = traitExpr(ch.sheet, dieSides(String(ch.sheet.vigor ?? 'd4')), offer.wounds);
+    const expr = traitExpr(ch.sheet, dieSides(String(ch.sheet.vigor ?? 'd4')),
+      // …and Nerves of Steel already ignores some of them, so only hand back
+      // what the roll would really have been charged.
+      woundPenalty({ ...ch.sheet, wounds: Math.max(0, num(ch.sheet, 'wounds', 0) - offer.wounds) }) - woundPenalty(ch.sheet)
+      + soakBonus(ch.sheet));
     // Soaking spends a Benny outside the Benny menu, so it needs the coin
     // flipped here too — otherwise the one use that most deserves the
     // table's attention would be the one it never sees. The chip is spent and
@@ -5404,7 +5648,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
           // "HIT" is the word for an attack roll. Damage against Toughness is
           // the other question the same shape answers, and calling a 9 against
           // Toughness 8 a "hit" would be answering a question nobody asked.
-          const dmgKind = rec.tnName === 'Toughness';
+          const dmgKind = kind === 'damage';
           const verdict = rec.tn === undefined
             ? (better ? 'the reroll counts!' : 'keep the original.')
             : `${best} vs ${rec.tnName ?? 'TN'} ${rec.tn} — `
@@ -5432,11 +5676,15 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
           // A miss turned into a hit finishes the job it started: the damage
           // and everything that follows, run from the attack's own closure so
           // it is the same resolution the first roll would have had.
-          if (turned && rec.onHit) setTimeout(rec.onHit, diceSettleDelayMs(b.dice));
+          if (turned && rec.onHit) {
+            const land = rec.onHit;
+            setTimeout(() => land(best), diceSettleDelayMs(b.dice));
+          }
           // A better DAMAGE total lands too: the first total's Shaken or
           // Wounds come off and the new one is applied in their place. Before
           // this a reroll only posted a card and the target never noticed.
-          if (kind === 'damage' && better && rec.onBetter) {
+          // A Sweep's one roll does the same for everyone it was measured against.
+          if (better && !rerollCrit && rec.onBetter) {
             const land = rec.onBetter;
             setTimeout(() => land(b.total), diceSettleDelayMs(b.dice));
           }
@@ -5811,8 +6059,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
     if (ownedCombat) {
       initiative.set(d.campaignId, { entries: [], turnIdx: 0, round: 1, active: false });
       resetSwadeTurnMoves(d.campaignId);
-      swadeActionCounts.delete(d.campaignId);
-      swadeRecalling.delete(d.campaignId);
+      clearTurnLedger(d.campaignId);
       broadcastInitiative(io, d.campaignId);
       offerAftermath(io, d.campaignId);
       return;
@@ -6357,8 +6604,7 @@ function swadeShotModifiers(ctx: ShotModCtx): ShotMods {
     const ending = initiative.get(d.campaignId);
     initiative.set(d.campaignId, { entries: [], turnIdx: 0, round: 1, active: false });
     resetSwadeTurnMoves(d.campaignId);
-    swadeActionCounts.delete(d.campaignId);
-    swadeRecalling.delete(d.campaignId);
+    clearTurnLedger(d.campaignId);
     broadcastInitiative(io, d.campaignId);
     if (ending.active) offerAftermath(io, d.campaignId);
   }, 'INIT_CLEAR'));

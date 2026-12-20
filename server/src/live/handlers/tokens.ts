@@ -10,7 +10,7 @@ import { db } from '../../db/db.js';
 import { campaignRoom, dmRoom, emitError, safe, scrubNonFinite, sdata, userRoom } from '../hub.js';
 import { breakAim, persistSheet, postStatusLine } from '../hp.js';
 import { moveLockedFor, rollGate } from '../locks.js';
-import { actionsTakenThisTurn } from './combat.js';
+import { actionsTakenThisTurn, sweptThisTurn } from './combat.js';
 
 /** SWADE combat movement spent this turn, per campaign → token. */
 /** A crawl is 2″ of Pace, whatever the character's legs would normally do. */
@@ -242,6 +242,7 @@ function buildMoveBudget(campaignId: string, token: Token, ch: Character): MoveB
     runMax: rec?.runBonus != null || crawling ? 0 : (dieSides(str(ch.sheet, 'runningDie', 'd6')) || 6),
     crawling,
     actions: actionsTakenThisTurn(campaignId, ch.id),
+    swept: sweptThisTurn(campaignId, ch.id),
     shaken: conds.includes('shaken'),
   };
   return payload;

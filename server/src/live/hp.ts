@@ -808,7 +808,7 @@ export interface BennyRollRec {
    * resolution the first roll would have had — not a second implementation
    * of it that can drift.
    */
-  onHit?: () => void;
+  onHit?: (total: number) => void;
   /**
    * A DAMAGE roll's counterpart to onHit. By the time anyone spends a Benny,
    * the first total has already landed: Shaken, Wounds, or nothing. A better
@@ -955,7 +955,7 @@ export function recordBennyRoll(
   expr: string, total: number, label: string, critFail = false,
   /** The number this roll was up against, and what happens if a reroll now
    *  clears it. See BennyRollRec. */
-  against?: { tn: number; tnName: string; hit: boolean; onHit?: () => void },
+  against?: { tn: number; tnName: string; hit: boolean; onHit?: (total: number) => void },
   /** A damage roll's way to land a better reroll. See BennyRollRec.onBetter. */
   onBetter?: (total: number) => void,
 ): void {

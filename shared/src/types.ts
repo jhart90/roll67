@@ -925,6 +925,8 @@ export interface Shop {
   /** Display label for the price column (e.g. "gp", "credits"). */
   currency: string;
   playersCanBuy: boolean;
+  /** Sales tax, as a percentage added to every purchase at checkout. */
+  taxPct?: number;
   items: ShopItem[];
   parentId?: string | null;
   /** Walking merchant: links this shop to a character token. */

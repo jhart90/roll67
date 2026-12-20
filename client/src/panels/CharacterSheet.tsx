@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import type { Character, CombatAction, GameSystem, SheetData } from 'shared';
+import { useEffect, useMemo, useState } from 'react';
+import type { Character, CombatAction, GameSystem, SheetData, TokenView } from 'shared';
 import {
-  AMMO_BY_ROF, applyArcaneBackground, canEditCharacter, castableLevels, combatActions, conditionsOf, num, playerColorFor, rangeFigure, rows, spellSlots, str, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
+  AMMO_BY_ROF, applyArcaneBackground, canEditCharacter, castableLevels, combatActions, conditionsOf, num, playerColorFor, rangeFigure, rows, spellSlots, str, sweepBlocked, sweepCaught, swadeAmmoLeft, swadeStowedRollable, swnReloadCheck, systemFor,
   type DerivedSection, type FieldDef, type ListSection, type Rollable, type SectionDef, type SheetCard,
 } from 'shared';
 import { COVER_LABEL, COVER_OPTIONS, COVER_PENALTY, type CoverGrade } from 'shared';
@@ -923,6 +923,62 @@ function Section({
   );
 }
 
+/**
+ * The Sweep Edge. Greyed out, saying why, unless two or more targets are
+ * within the weapon's Reach and it has not been used this turn. It hits
+ * friends too, so the first click names everyone it would catch and the
+ * second one swings.
+ */
+function SweepButton({ character, action, token, canRoll, adv }: {
+  character: Character; action: CombatAction; token: TokenView | undefined; canRoll: boolean; adv: 'adv' | 'dis' | null;
+}) {
+  const tokens = useGameStore((s) => s.tokens);
+  const feetPerHex = useGameStore((s) => s.map?.grid.feetPerHex ?? 5);
+  const swept = useGameStore((s) => (token ? s.moveBudgets[token.id]?.swept === true : false));
+  const [armed, setArmed] = useState(false);
+  const caught = token ? sweepCaught(token, Object.values(tokens), action.rangeFt, feetPerHex) : [];
+  const blocked = !token ? "Place this character's token on the map first" : sweepBlocked(caught.length, swept);
+  const names = caught.map((t) => t.name).join(', ');
+  // Someone stepping in or out of reach changes the question, so ask it again.
+  useEffect(() => { setArmed(false); }, [names, blocked]);
+  useEffect(() => {
+    if (!armed) return undefined;
+    const t = setTimeout(() => setArmed(false), 6000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  const penalty = action.sweep?.penalty ? '−2 to hit' : 'no penalty';
+  return (
+    <div className="roll-row">
+      <button
+        className={`roll-btn action-btn ${action.effect}`}
+        disabled={!canRoll || blocked !== null}
+        title={blocked ?? `One Fighting roll (${penalty}) against everyone in reach, friends included: ${names}`}
+        onClick={() => {
+          if (!token) return;
+          if (!armed) { setArmed(true); return; }
+          setArmed(false);
+          intents.sweep(character.id, action.id, token.id, adv);
+        }}
+      >
+        <span>🌀 {armed ? `Hits ${names} — click again to swing` : action.label}</span>
+        <span className="action-meta">{blocked && token ? (swept ? 'used this turn' : `${caught.length} in reach`) : `${caught.length} in reach · ${penalty}`}</span>
+      </button>
+      {canRoll && (
+        <button
+          className="roll-pin"
+          title="Pin to your toolbar"
+          onClick={() => intents.saveMacro({
+            name: action.label, command: '', characterId: character.id, actionId: action.id,
+            color: PIN_COLORS[Math.abs(hashStr(action.id)) % PIN_COLORS.length],
+          })}
+        >
+          📌
+        </button>
+      )}
+    </div>
+  );
+}
+
 function RollsColumn({ character, canRoll }: { character: Character; canRoll: boolean }) {
   const [adv, setAdv] = useState<AdvMode>(null);
   /** Burst-capable action awaiting its rate-of-fire choice (modal). */
@@ -1044,6 +1100,14 @@ function RollsColumn({ character, canRoll }: { character: Character; canRoll: bo
         <div className="roll-group">
           <h5>Actions</h5>
           {actions.map((a) => {
+            if (a.sweep) {
+              return (
+                <SweepButton
+                  key={a.id} character={character} action={a} token={myToken} canRoll={canRoll}
+                  adv={adv === 'adv' || adv === 'dis' ? adv : null}
+                />
+              );
+            }
             // SWADE burst weapons: clicking the trigger opens a rate-of-fire
             // picker (a modal — the pane is too narrow for inline controls)
             // before targeting begins. The trigger greys only when even a

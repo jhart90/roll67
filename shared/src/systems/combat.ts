@@ -2,6 +2,7 @@ import type { AoeShape, Character, SheetData } from '../types.js';
 import { dnd5e } from './dnd5e.js';
 import { hasDiscipline, swn } from './swn.js';
 import { dieSides, gearTraitBonus, skillDie, swade, swadeAlsoMelee, swadeArcaneExpr, swadeStowed, traitExpr } from './swade.js';
+import { sweepPenalty } from './swadeEdges.js';
 import { num, rows, str, usableAmount, type CombatAction } from './types.js';
 
 import { quietyear } from './quietyear.js';
@@ -354,6 +355,21 @@ export function combatActions(character: Character): CombatAction[] {
         index: 1090,
         skillName: 'Fighting',
       });
+    }
+
+    // Sweep: the Edge's own button for every melee weapon in hand. The same
+    // attack in every respect but who it hits, so it is built FROM that attack
+    // and cannot drift from it. Weapons put away are left out altogether: their
+    // ordinary attack is already on the list, greyed, naming the fix.
+    const sweepPen = sweepPenalty(sheet);
+    if (sweepPen !== null) {
+      const swings = out.filter((a) => a.source === 'attack' && !a.ranged && !a.stowed && !a.aoe && !a.saveId
+        && !!a.attackExpr && /^fighting$/i.test(a.skillName ?? ''));
+      // Fists are only worth a Sweep button when there is nothing else to swing.
+      const armed = swings.filter((a) => a.id !== 'unarmed');
+      for (const a of armed.length > 0 ? armed : swings) {
+        out.push({ ...a, id: `sweep:${a.id}`, label: `Sweep (${a.label})`, sweep: { penalty: sweepPen } });
+      }
     }
 
     out.push({

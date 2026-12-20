@@ -544,6 +544,7 @@ interface ShopRow {
   players_can_buy: number; items_json: string; parent_id: string | null;
   linked_character_id: string | null; art_asset_id: string | null;
   detail_asset_id?: string | null;
+  tax_pct?: number | null;
 }
 function toShop(r: ShopRow): Shop {
   const items = (safeParse<Array<Partial<ShopItem>>>(r.items_json, [])).map((it) => ({
@@ -558,7 +559,7 @@ function toShop(r: ShopRow): Shop {
   }));
   return {
     id: r.id, name: r.name, description: r.description, currency: r.currency,
-    playersCanBuy: !!r.players_can_buy, items, parentId: r.parent_id ?? null,
+    playersCanBuy: !!r.players_can_buy, taxPct: r.tax_pct ?? 0, items, parentId: r.parent_id ?? null,
     linkedCharacterId: r.linked_character_id ?? null,
     artAssetId: r.art_asset_id ?? null,
     detailAssetId: r.detail_asset_id ?? null,
@@ -585,10 +586,10 @@ export const shops = {
     stmt('INSERT INTO shops (id, campaign_id, name, currency, players_can_buy, sort_order) VALUES (?, ?, ?, ?, 1, ?)').run(id, campaignId, name, currency, maxOrder + 1);
     return { id, name, description: '', currency, playersCanBuy: true, items: [] };
   },
-  update(id: string, fields: { name?: string; description?: string; currency?: string; playersCanBuy?: boolean; items?: ShopItem[]; parentId?: string | null; linkedCharacterId?: string | null; artAssetId?: string | null; detailAssetId?: string | null }): void {
+  update(id: string, fields: { name?: string; description?: string; currency?: string; playersCanBuy?: boolean; taxPct?: number; items?: ShopItem[]; parentId?: string | null; linkedCharacterId?: string | null; artAssetId?: string | null; detailAssetId?: string | null }): void {
     const cur = stmt('SELECT * FROM shops WHERE id = ?').get(id) as ShopRow | undefined;
     if (!cur) return;
-    stmt('UPDATE shops SET name = ?, description = ?, currency = ?, players_can_buy = ?, items_json = ?, parent_id = ?, linked_character_id = ?, art_asset_id = ?, detail_asset_id = ? WHERE id = ?').run(
+    stmt('UPDATE shops SET name = ?, description = ?, currency = ?, players_can_buy = ?, items_json = ?, parent_id = ?, linked_character_id = ?, art_asset_id = ?, detail_asset_id = ?, tax_pct = ? WHERE id = ?').run(
       fields.name ?? cur.name,
       fields.description ?? cur.description,
       fields.currency ?? cur.currency,
@@ -598,6 +599,7 @@ export const shops = {
       fields.linkedCharacterId !== undefined ? fields.linkedCharacterId : (cur.linked_character_id ?? null),
       fields.artAssetId !== undefined ? fields.artAssetId : (cur.art_asset_id ?? null),
       fields.detailAssetId !== undefined ? (fields.detailAssetId || null) : (cur.detail_asset_id ?? null),
+      fields.taxPct !== undefined ? fields.taxPct : (cur.tax_pct ?? 0),
       id,
     );
   },

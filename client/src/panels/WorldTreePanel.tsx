@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { HandoutImages } from './HandoutsPanel';
 import type { Character, Counter, DirectoryPayload, Handout, Light, LocationNode, MapMeta, MapObject, RollableTable, Shop, Token, WorldFolder } from 'shared';
-import { str } from 'shared';
+import { shopTotal, str } from 'shared';
 import { intents, useGameStore, type MapTarget } from '../store/game';
 import { openWindow } from '../store/windowManager';
 import { worldDrag, type WorldDragKind } from '../store/worldDrag';
@@ -1020,7 +1020,7 @@ function ReadModal({ node, onClose }: { node: TreeNode; onClose: () => void }) {
               <thead><tr><th>Item</th><th>{shop.currency}</th><th>stock</th></tr></thead>
               <tbody>
                 {shop.items.map((it, i) => (
-                  <tr key={i}><td>{it.name}</td><td>{it.price} {shop.currency}</td><td>{it.qty < 0 ? '∞' : it.qty}</td></tr>
+                  <tr key={i}><td>{it.name}</td><td>{shopTotal(it.price, shop.taxPct)} {shop.currency}</td><td>{it.qty < 0 ? '∞' : it.qty}</td></tr>
                 ))}
                 {shop.items.length === 0 && <tr><td colSpan={3} className="dim">The shelves are bare.</td></tr>}
               </tbody>

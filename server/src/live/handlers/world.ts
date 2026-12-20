@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'socket.io';
 import {
-  C2S, S2C, SPEAKING_RANGE_HEXES, acquirePatch, firstFreeHex, hexDistance, normalizeCurrency, packHex, shopBelongsTo, systemFor,
+  C2S, S2C, SPEAKING_RANGE_HEXES, acquirePatch, firstFreeHex, hexDistance, clampTaxPct, normalizeCurrency, packHex, roundMoney, shopTotal, shopBelongsTo, systemFor,
   type BuyItemPayload, type CreateCustomItemPayload, type CreateLocationPayload, type CreateShopPayload,
   type CreateWorldFolderPayload, type DeleteCustomItemPayload, type DeleteLocationPayload, type DeleteShopPayload,
   type DeleteWorldFolderPayload, type DropFolderOnCharacterPayload, type DropFolderOnMapPayload, type DropShopOnMapPayload, type GameSystem,
@@ -184,7 +184,7 @@ export function registerWorldHandlers(io: Server, socket: Socket): void {
       ...(it.amount ? { amount: String(it.amount) } : {}),
       ...(it.range !== undefined ? { range: Math.max(0, Math.floor(it.range)) } : {}),
     })).filter((it) => it.name);
-    shops.update(shopId, { ...fields, items });
+    shops.update(shopId, { ...fields, items, ...(fields.taxPct !== undefined ? { taxPct: clampTaxPct(fields.taxPct) } : {}) });
     broadcastShops(io, d.campaignId);
   }, 'UPDATE_SHOP'));
 
@@ -249,7 +249,8 @@ export function registerWorldHandlers(io: Server, socket: Socket): void {
     const system = character.system as GameSystem;
     const currencyField = normalizeCurrency(system, shop.currency);
     const purse = Number((character.sheet as Record<string, unknown>)[currencyField]) || 0;
-    if (purse < item.price) { emitError(socket, `Not enough ${currencyField}: needs ${item.price}, has ${purse}.`); return; }
+    const total = shopTotal(item.price, shop.taxPct);
+    if (purse < total) { emitError(socket, `Not enough ${currencyField}: needs ${total}${total !== item.price ? ` with tax` : ''}, has ${purse}.`); return; }
 
     // Money out and goods in, in a single write — never a state where the
     // purse is lighter but the item never arrived. Shared with the chest-take
@@ -259,7 +260,7 @@ export function registerWorldHandlers(io: Server, socket: Socket): void {
       name: item.name, contentId: item.contentId, notes: item.notes || 'purchased',
       effect: item.effect, amount: item.amount, range: item.range,
     });
-    characters.update(characterId, undefined, { ...sheet, [currencyField]: purse - item.price, ...gained });
+    characters.update(characterId, undefined, { ...sheet, [currencyField]: roundMoney(purse - total), ...gained });
     const updated = characters.byId(characterId)!;
     io.to(dmRoom(d.campaignId)).emit(S2C.CHARACTER_UPSERTED, { character: updated });
     if (updated.ownerUserId) io.to(userRoom(updated.ownerUserId)).emit(S2C.CHARACTER_UPSERTED, { character: updated });
@@ -273,7 +274,7 @@ export function registerWorldHandlers(io: Server, socket: Socket): void {
 
     const msg = chat.add(d.campaignId, {
       userId: d.userId, fromName: d.username, kind: 'system',
-      text: `${character.name} bought ${item.name} for ${item.price} ${shop.currency}.`,
+      text: `${character.name} bought ${item.name} for ${total} ${shop.currency}${total !== item.price ? ` (${item.price} + ${shop.taxPct}% tax)` : ''}.`,
       roll: null, recipients: null,
     });
     io.to(campaignRoom(d.campaignId)).emit(S2C.CHAT, { msg });

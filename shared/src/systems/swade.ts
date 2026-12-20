@@ -9,6 +9,7 @@
 import type { DieRoll, Hex, SheetData, VisionStats } from '../types.js';
 import { ACE_STYLES, CONCEPT_MAX_LEN } from '../types.js';
 import { CALIBERS_SWADE, CALIBER_LABELS } from '../data/contentSwade.js';
+import { woundPenaltyIgnored } from './swadeEdges.js';
 import { hexDistance } from '../hex/coords.js';
 import {
   fmtMod, num, rows, str,
@@ -180,7 +181,7 @@ export function swadeBennyMax(sheet: SheetData): number {
 
 /** Standard SWADE trait-roll penalty: −1 per Wound (max −3) and per Fatigue level. */
 export function woundPenalty(sheet: SheetData): number {
-  const wounds = Math.max(0, Math.min(3, num(sheet, 'wounds', 0)) - (isAbomination(sheet) ? 1 : 0));
+  const wounds = Math.max(0, Math.min(3, num(sheet, 'wounds', 0)) - (isAbomination(sheet) ? 1 : 0) - woundPenaltyIgnored(sheet));
   const fatigue = Math.min(2, Math.max(0, num(sheet, 'fatigue', 0)));
   return -(wounds + fatigue);
 }
@@ -197,11 +198,14 @@ function conditionTraitPenalty(sheet: SheetData): number {
 export function traitModWhy(sheet: SheetData): string[] {
   const out: string[] = [];
   const carried = Math.min(3, Math.max(0, num(sheet, 'wounds', 0)));
-  const wounds = Math.max(0, carried - (isAbomination(sheet) ? 1 : 0));
+  const afterKind = Math.max(0, carried - (isAbomination(sheet) ? 1 : 0));
+  const nerves = Math.min(afterKind, woundPenaltyIgnored(sheet));
+  const wounds = afterKind - nerves;
   const fatigue = Math.min(2, Math.max(0, num(sheet, 'fatigue', 0)));
   const kindWord = isUndead(sheet) ? 'Undead' : 'Construct';
   if (wounds > 0) out.push(`−${wounds} Wounds — −1 per wound carried${isAbomination(sheet) ? `, less one it ignores as ${isUndead(sheet) ? 'an' : 'a'} ${kindWord}` : ''}`);
-  else if (carried > 0) out.push(`Wounds ignored — ${isUndead(sheet) ? 'an' : 'a'} ${kindWord} shrugs off the first level of penalties`);
+  else if (afterKind === 0 && carried > 0) out.push(`Wounds ignored — ${isUndead(sheet) ? 'an' : 'a'} ${kindWord} shrugs off the first level of penalties`);
+  if (nerves > 0) out.push(`Nerves of Steel — ignoring ${nerves} point${nerves === 1 ? '' : 's'} of Wound penalty`);
   if (fatigue > 0) out.push(`−${fatigue} Fatigue — −1 per fatigue level`);
   const conds = conditionsOf(sheet);
   const dLike = DISTRACTED_LIKE.find((c) => conds.includes(c));
@@ -424,7 +428,21 @@ export function gearTraitBonus(sheet: SheetData, traitName: string): number {
   return sum(rows(sheet, 'inventory').filter((i) => i.equipped === true))
     + sum(rows(sheet, 'racialTraits'))
     + sum(rows(sheet, 'edges'))
-    + sum(rows(sheet, 'hindrances'));
+    + sum(rows(sheet, 'hindrances'))
+    + looksBonus(sheet, want);
+}
+
+/**
+ * Attractive helps Performance as well as Persuasion, and a row has room to
+ * name one skill. The compendium writes Persuasion; this is the other half,
+ * and only while that row still says Persuasion — one somebody has re-pointed
+ * by hand is left meaning exactly what it says.
+ */
+function looksBonus(sheet: SheetData, want: string): number {
+  if (want !== 'performance') return 0;
+  return rows(sheet, 'edges').reduce((n, e) => (
+    /^(very )?attractive$/i.test(str(e, 'name', '').trim()) && str(e, 'bonusSkill', '').trim().toLowerCase() === 'persuasion'
+      ? n + num(e, 'bonusAmt', 0) : n), 0);
 }
 
 /** Flat Parry / Toughness / Pace modifiers granted by Edges and Hindrances. */

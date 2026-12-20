@@ -529,6 +529,8 @@ ensureColumn('map_objects', 'detail_asset_id', 'detail_asset_id TEXT');
 // Jukebox playlists: which of the three tabs a track sits on.
 ensureColumn('audio_tracks', 'playlist', 'playlist INTEGER NOT NULL DEFAULT 0');
 ensureColumn('shops', 'detail_asset_id', 'detail_asset_id TEXT');
+// Sales tax, as a percentage added at checkout.
+ensureColumn('shops', 'tax_pct', 'tax_pct REAL NOT NULL DEFAULT 0');
 
 // Manual world-tree ordering: rank per "kind:id" key, campaign-scoped.
 // Items without a rank sort after ranked ones, alphabetically.

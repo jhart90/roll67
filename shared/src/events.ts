@@ -445,6 +445,8 @@ export interface UpdateShopPayload {
   description?: string;
   currency?: string;
   playersCanBuy?: boolean;
+  /** Sales tax percentage added at checkout. */
+  taxPct?: number;
   parentId?: string | null;
   /** Briefing image shown to players above the stock. '' clears it. */
   detailAssetId?: string | null;
@@ -1598,6 +1600,8 @@ export interface MoveBudgetPayload {
   /** Actions taken this turn, for the Multi-Action penalty and for the turn
    *  coach, which is trying to tell the player what is left to do. */
   actions: number;
+  /** The Sweep Edge has been used this turn; it is once per turn. */
+  swept?: boolean;
   /** True while this character is Shaken and still owes the roll to shake it
    *  off — the first thing a SWADE turn asks. */
   shaken: boolean;

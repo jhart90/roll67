@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { GameSystem, Shop, ShopItem } from 'shared';
-import { currenciesFor } from 'shared';
+import { clampTaxPct, currenciesFor, shopTotal } from 'shared';
 import { intents, useGameStore } from '../store/game';
 import { StockList, type KeyedStock } from './StockEditor';
 import { ConfirmButton } from '../util/ConfirmButton';
@@ -22,6 +22,7 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
   const [description, setDescription] = useState(shop.description);
   const [currency, setCurrency] = useState(currencies.some((c) => c.id === shop.currency) ? shop.currency : currencies[currencies.length - 1].id);
   const [playersCanBuy, setPlayers] = useState(shop.playersCanBuy);
+  const [taxPct, setTaxPct] = useState(String(shop.taxPct ?? 0));
   const [items, setItems] = useState<KeyedStock[]>(() => withKeys(shop.items));
   const campaign = useGameStore((s) => s.campaign);
   const detailRef = useRef<HTMLInputElement>(null);
@@ -44,7 +45,7 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
 
   function save() {
     intents.updateShop(shop.id, {
-      name: name.trim() || 'Shop', description, currency, playersCanBuy, items: items.map(stripKey),
+      name: name.trim() || 'Shop', description, currency, playersCanBuy, taxPct: clampTaxPct(taxPct), items: items.map(stripKey),
     });
     onClose();
   }
@@ -58,6 +59,9 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
             <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
               {currencies.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
+          </label>
+          <label style={{ width: 80 }} title="Added to every price at checkout. Fractions are kept.">Tax %
+            <input type="number" min={0} max={100} step="any" value={taxPct} onChange={(e) => setTaxPct(e.target.value)} />
           </label>
         </div>
         <label>Description<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
@@ -197,12 +201,12 @@ function ShopBuyView({ shop, onBack }: { shop: Shop; onBack: () => void }) {
       </div>
       {shop.description && <p className="dim" style={{ fontSize: 12 }}>{shop.description}</p>}
       <table className="shop-table">
-        <thead><tr><th>Item</th><th>{shop.currency}</th><th>stock</th><th /></tr></thead>
+        <thead><tr><th>Item</th><th>{shop.currency}{shop.taxPct ? ` (incl. ${shop.taxPct}% tax)` : ''}</th><th>stock</th><th /></tr></thead>
         <tbody>
           {shop.items.map((it, i) => (
             <tr key={i} className={it.qty === 0 ? 'sold-out' : ''}>
               <td>{it.name}{it.notes ? <span className="dim"> · {it.notes}</span> : null}</td>
-              <td>{it.price}</td>
+              <td title={shop.taxPct ? `${it.price} + ${shop.taxPct}% tax` : undefined}>{shopTotal(it.price, shop.taxPct)}</td>
               <td>{it.qty < 0 ? '∞' : it.qty}</td>
               <td>{it.qty !== 0 && <BuyControls shop={shop} itemIndex={i} />}</td>
             </tr>

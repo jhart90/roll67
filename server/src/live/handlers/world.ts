@@ -250,7 +250,7 @@ export function registerWorldHandlers(io: Server, socket: Socket): void {
     const currencyField = normalizeCurrency(system, shop.currency);
     const purse = Number((character.sheet as Record<string, unknown>)[currencyField]) || 0;
     const total = shopTotal(item.price, shop.taxPct);
-    if (purse < total) { emitError(socket, `Not enough ${currencyField}: needs ${total}${total !== item.price ? ` with tax` : ''}, has ${purse}.`); return; }
+    if (purse < total && shop.allowDebt === false) { emitError(socket, `Not enough ${currencyField}: needs ${total}${total !== item.price ? ` with tax` : ''}, has ${purse}.`); return; }
 
     // Money out and goods in, in a single write — never a state where the
     // purse is lighter but the item never arrived. Shared with the chest-take

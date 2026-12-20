@@ -144,10 +144,18 @@ const buy = (left) => {
   return w;
 };
 ok(await buy(27.4), '10% tax on a 25 item takes 27.50 and keeps the half');
+const strict = waitFor(sock, 'shops', 6000, (p) => p.shops.some((s) => s.id === shop.id && s.allowDebt === false));
+sock.emit('updateShop', { shopId: shop.id, allowDebt: false });
+await strict;
 lastError = '';
 sock.emit('buyItem', { shopId: shop.id, itemIndex: 0, characterId: foe2.ch.id });
 await sleep(400);
 ok(/27\.5 with tax/.test(lastError), `27.40 covers the price but not the tax, so it is refused (${lastError.slice(0, 70)})`);
+
+const open = waitFor(sock, 'shops', 6000, (p) => p.shops.some((s) => s.id === shop.id && s.allowDebt === true && s.taxPct === 10));
+sock.emit('updateShop', { shopId: shop.id, allowDebt: true });
+await open;
+ok(await buy(-0.1), 'with debt allowed, the same purchase goes through and leaves the purse below zero');
 
 sock.close();
 console.log('');

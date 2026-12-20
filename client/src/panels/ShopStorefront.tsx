@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { shopTotal } from 'shared';
+import { roundMoney, shopTotal } from 'shared';
 import { intents, useGameStore } from '../store/game';
 
 /** Full-screen storefront the DM presents to players; they buy from it live. */
@@ -57,7 +57,8 @@ export function ShopStorefront() {
               {shop.items.map((it, i) => {
                 const soldOut = it.qty === 0;
                 const total = shopTotal(it.price, shop.taxPct);
-                const tooPoor = purse < total;
+                const short = purse < total;
+                const tooPoor = short && shop.allowDebt === false;
                 return (
                   <tr key={i} className={soldOut ? 'sold-out' : ''}>
                     <td>{it.name}{it.notes ? <span className="dim"> · {it.notes}</span> : null}</td>
@@ -68,7 +69,7 @@ export function ShopStorefront() {
                         <button
                           className="link"
                           disabled={!target || tooPoor}
-                          title={tooPoor ? `Not enough ${currencyField}` : `Buy for ${total} ${shop.currency}`}
+                          title={tooPoor ? `Not enough ${currencyField}` : `Buy for ${total} ${shop.currency}${short ? ` — leaves you at ${roundMoney(purse - total)}` : ''}`}
                           onClick={() => target && intents.buyItem(shop.id, i, target)}
                         >
                           buy

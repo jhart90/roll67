@@ -927,6 +927,8 @@ export interface Shop {
   playersCanBuy: boolean;
   /** Sales tax, as a percentage added to every purchase at checkout. */
   taxPct?: number;
+  /** Buyers may spend past zero here. On unless the DM turns it off. */
+  allowDebt?: boolean;
   items: ShopItem[];
   parentId?: string | null;
   /** Walking merchant: links this shop to a character token. */

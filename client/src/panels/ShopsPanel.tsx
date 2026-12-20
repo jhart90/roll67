@@ -22,6 +22,7 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
   const [description, setDescription] = useState(shop.description);
   const [currency, setCurrency] = useState(currencies.some((c) => c.id === shop.currency) ? shop.currency : currencies[currencies.length - 1].id);
   const [playersCanBuy, setPlayers] = useState(shop.playersCanBuy);
+  const [allowDebt, setAllowDebt] = useState(shop.allowDebt !== false);
   const [taxPct, setTaxPct] = useState(String(shop.taxPct ?? 0));
   const [items, setItems] = useState<KeyedStock[]>(() => withKeys(shop.items));
   const campaign = useGameStore((s) => s.campaign);
@@ -45,7 +46,7 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
 
   function save() {
     intents.updateShop(shop.id, {
-      name: name.trim() || 'Shop', description, currency, playersCanBuy, taxPct: clampTaxPct(taxPct), items: items.map(stripKey),
+      name: name.trim() || 'Shop', description, currency, playersCanBuy, taxPct: clampTaxPct(taxPct), allowDebt, items: items.map(stripKey),
     });
     onClose();
   }
@@ -68,6 +69,10 @@ export function ShopEditor({ shop, onClose }: { shop: Shop; onClose: () => void 
         <label className="check-row">
           <input type="checkbox" checked={playersCanBuy} onChange={(e) => setPlayers(e.target.checked)} />
           Players can buy from this shop
+        </label>
+        <label className="check-row">
+          <input type="checkbox" checked={allowDebt} onChange={(e) => setAllowDebt(e.target.checked)} />
+          Buyers can go below zero
         </label>
 
         {/* Read by players above the stock, like a handout — the shop front,

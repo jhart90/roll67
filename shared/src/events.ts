@@ -448,6 +448,8 @@ export interface UpdateShopPayload {
   playersCanBuy?: boolean;
   /** Sales tax percentage added at checkout. */
   taxPct?: number;
+  /** Let buyers spend past zero. */
+  allowDebt?: boolean;
   parentId?: string | null;
   /** Briefing image shown to players above the stock. '' clears it. */
   detailAssetId?: string | null;

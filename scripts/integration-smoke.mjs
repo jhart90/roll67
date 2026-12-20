@@ -1248,7 +1248,7 @@ async function main() {
   ok(!!shop, 'DM created a shop');
   // stock it + open to players
   const playerShops = waitFor(playerSock, 'shops', 5000, (p) => p.shops.some((s) => s.id === shop.id));
-  dmSock.emit('updateShop', { shopId: shop.id, playersCanBuy: true, items: [{ name: 'Torch', price: 1, qty: 5 }, { name: 'Potion', price: 50, qty: -1 }] });
+  dmSock.emit('updateShop', { shopId: shop.id, playersCanBuy: true, allowDebt: false, items: [{ name: 'Torch', price: 1, qty: 5 }, { name: 'Potion', price: 50, qty: -1 }] });
   const pShop = (await playerShops).shops.find((s) => s.id === shop.id);
   ok(pShop && pShop.items.length === 2, 'player sees the open shop with items');
   // give the PC gold, then buy

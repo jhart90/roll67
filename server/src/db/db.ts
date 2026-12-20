@@ -531,6 +531,8 @@ ensureColumn('audio_tracks', 'playlist', 'playlist INTEGER NOT NULL DEFAULT 0');
 ensureColumn('shops', 'detail_asset_id', 'detail_asset_id TEXT');
 // Sales tax, as a percentage added at checkout.
 ensureColumn('shops', 'tax_pct', 'tax_pct REAL NOT NULL DEFAULT 0');
+// Whether a purchase may take a purse below zero. On by default.
+ensureColumn('shops', 'allow_debt', 'allow_debt INTEGER NOT NULL DEFAULT 1');
 
 // Manual world-tree ordering: rank per "kind:id" key, campaign-scoped.
 // Items without a rank sort after ranked ones, alphabetically.
